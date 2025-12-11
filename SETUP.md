@@ -60,7 +60,7 @@ docker-compose up --build
 docker-compose exec backend bash
 
 # 執行初始化腳本
-python seed_data.py
+python app/seed_data.py
 
 # 退出容器
 exit
@@ -116,7 +116,7 @@ curl -X POST http://localhost:8000/api/products \
 docker-compose exec backend bash
 
 # 執行爬蟲測試
-python test_scrapers.py
+python app/test_scrapers.py
 ```
 
 測試腳本提供三個選項：
@@ -442,7 +442,7 @@ SCRAPING_DELAY=5  # 5 秒
 然後重新執行：
 
 ```bash
-docker-compose exec backend python seed_data.py
+docker-compose exec backend python app/seed_data.py
 ```
 
 ## ✅ 確認清單
