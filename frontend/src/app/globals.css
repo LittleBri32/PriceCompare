@@ -1,0 +1,77 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  @apply bg-gray-50 text-gray-900;
+}
+
+/* Custom scrollbar styles */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  @apply bg-gray-100;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-gray-400 rounded-lg;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-gray-500;
+}
+
+/* Table styles */
+.price-table {
+  @apply min-w-full border-collapse;
+}
+
+.price-table th {
+  @apply sticky top-0 bg-gray-800 text-white px-4 py-3 text-left text-sm font-semibold z-10;
+}
+
+.price-table td {
+  @apply border border-gray-300 px-4 py-2 text-sm;
+}
+
+/* Price cell styles */
+.price-cell {
+  @apply text-center;
+}
+
+.price-cell.lowest {
+  @apply bg-green-50 font-bold;
+}
+
+/* Stock status badges */
+.badge {
+  @apply inline-block px-2 py-1 text-xs rounded-full;
+}
+
+.badge-available {
+  @apply bg-blue-100 text-blue-800;
+}
+
+.badge-preorder {
+  @apply bg-yellow-100 text-yellow-800;
+}
+
+.badge-out {
+  @apply bg-gray-100 text-gray-600;
+}
+
+/* Price change indicators */
+.change-up {
+  @apply bg-green-100 text-green-800;
+}
+
+.change-down {
+  @apply bg-red-100 text-red-800;
+}
+
+.change-stable {
+  @apply bg-gray-100 text-gray-600;
+}
