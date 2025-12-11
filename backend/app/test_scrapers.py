@@ -3,6 +3,12 @@ Test script for web scrapers
 Use this to test individual scrapers and adjust CSS selectors
 """
 
+import sys
+import os
+
+# Add parent directory to path so we can import from app
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import asyncio
 from loguru import logger
 from app.scrapers.momo import MOMOScraper

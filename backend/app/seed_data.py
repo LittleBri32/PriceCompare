@@ -3,6 +3,12 @@ Database seeding script for PriceComparer
 Run this script to initialize the database with retailers and products
 """
 
+import sys
+import os
+
+# Add parent directory to path so we can import from app
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import asyncio
 from sqlalchemy.orm import Session
 from app.database import SessionLocal, init_db
