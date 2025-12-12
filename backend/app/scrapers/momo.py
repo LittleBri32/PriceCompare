@@ -4,7 +4,14 @@ from bs4 import BeautifulSoup
 from loguru import logger
 from urllib.parse import quote, urljoin
 from .base import BaseScraper
-from ..utils.helpers import detect_coupon, detect_accessories
+from ..utils.helpers import (
+    detect_coupon,
+    detect_accessories,
+    convert_capacity_format,
+    is_refurbished_product,
+    is_dealer_listing,
+    detect_momo_stock_indicators
+)
 
 class MOMOScraper(BaseScraper):
     """Scraper for MOMO shopping site"""
@@ -14,9 +21,16 @@ class MOMOScraper(BaseScraper):
         self.base_url = "https://www.momoshop.com.tw"
 
     def build_search_url(self, model: str, capacity: str) -> str:
-        """Build MOMO search URL"""
-        # 組合關鍵字，例如 "iPhone 17 512GB"
-        search_query = f"{model} {capacity}"
+        """
+        Build MOMO search URL.
+
+        Important: MOMO requires "256G" format, not "256GB"
+        """
+        # Convert capacity format for MOMO (256GB -> 256G)
+        converted_capacity = convert_capacity_format(capacity, "MOMO")
+
+        # 組合關鍵字，例如 "iPhone 17 512G"
+        search_query = f"{model} {converted_capacity}"
         encoded_query = quote(search_query)
         # searchType=1 代表以相關度排序，確保最符合的商品在前面
         return f"{self.base_url}/search/searchShop.jsp?keyword={encoded_query}&searchType=1"
@@ -56,23 +70,30 @@ class MOMOScraper(BaseScraper):
                 return self._create_empty_result()
 
             target_product = None
-            
-            # 遍歷前幾個結果，尋找標題最符合的（避免抓到手機殼）
-            for item in product_items[:3]:
+
+            # 遍歷前幾個結果，尋找標題最符合的（避免抓到手機殼、福利品）
+            for item in product_items[:5]:
                 title_elem = item.select_one('.prdName')
                 if not title_elem:
                     continue
-                
+
                 title_text = title_elem.get_text(strip=True)
-                
-                # 簡單過濾：如果標題不包含型號，可能不是我們要的
-                # 注意：這裡假設 model 是 "iPhone 17" 這種核心關鍵字
-                if model.lower() in title_text.lower():
-                    target_product = item
-                    break
-            
-            # 如果找不到符合的，就拿第一個
-            if not target_product:
+
+                # 1. 檢查標題是否包含型號
+                if model.lower() not in title_text.lower():
+                    continue
+
+                # 2. 排除福利品
+                if is_refurbished_product(title_text):
+                    logger.info(f"Skipping refurbished product: {title_text}")
+                    continue
+
+                # 找到符合的產品
+                target_product = item
+                break
+
+            # 如果找不到符合的，就拿第一個（但這種情況應該很少見）
+            if not target_product and product_items:
                 target_product = product_items[0]
 
             # 1. 提取價格
@@ -91,25 +112,42 @@ class MOMOScraper(BaseScraper):
                 else:
                     product_url = product_rel_url
 
-            # 3. 進入商品詳情頁抓取更多資訊 (庫存、折價券)
+            # 3. 偵測庫存狀態 (使用 MOMO 特定指標)
+            # MOMO 規則：
+            # - 右下角顯示 "速" = 有貨
+            # - 右下角顯示 "登記" = 缺貨
             product_html = ""
-            stock_status = "現貨" # 預設
-            
+            stock_status = "現貨"  # 預設
+
+            # 先檢查列表頁的庫存指標
+            item_html = str(target_product) if target_product else ""
+            has_speed, has_register = detect_momo_stock_indicators(item_html)
+
+            if has_register:
+                stock_status = "缺貨"
+            elif has_speed:
+                stock_status = "現貨"
+
+            # 進入商品詳情頁抓取更多資訊 (折價券、二次確認庫存)
             if product_url:
                 try:
                     product_html = await self.fetch_page(product_url)
                     detail_soup = BeautifulSoup(product_html, 'lxml')
-                    
-                    # 偵測缺貨狀態
-                    # MOMO 缺貨時通常會有圖片顯示 "售完" 或按鈕變灰
-                    buy_button = detail_soup.select_one('#buy_yes img') # 立即購買按鈕圖片
-                    sold_out_img = detail_soup.select_one('img[src*="soldout"]')
-                    
-                    full_text = detail_soup.get_text()
-                    
-                    if sold_out_img or "補貨中" in full_text or "售完" in full_text:
+
+                    # 二次確認庫存狀態
+                    detail_html = str(detail_soup)
+                    has_speed_detail, has_register_detail = detect_momo_stock_indicators(detail_html)
+
+                    if has_register_detail:
                         stock_status = "缺貨"
-                    
+                    elif has_speed_detail:
+                        stock_status = "現貨"
+
+                    # 也檢查其他缺貨指標
+                    full_text = detail_soup.get_text()
+                    if "補貨中" in full_text or "售完" in full_text or "已售完" in full_text:
+                        stock_status = "缺貨"
+
                 except Exception as e:
                     logger.error(f"Error fetching product detail page: {e}")
 
@@ -118,10 +156,14 @@ class MOMOScraper(BaseScraper):
             has_coupon = detect_coupon(full_text_combined)
             includes_accessories = detect_accessories(full_text_combined)
 
+            # 5. 驗證價格 (排除經銷放盤)
+            # 注意：我們需要官方售價來驗證，這裡暫時不做驗證
+            # 可以在 service 層加上驗證邏輯
+
             result = {
                 "price": price,
                 "stock_status": stock_status,
-                "product_url": product_url,
+                "product_url": product_url,  # 永遠返回 URL，不管有沒有貨
                 "has_coupon": has_coupon,
                 "cashback_note": None,  # MOMO 回饋通常是 MO幣，較難直接量化為現金回饋
                 "includes_accessories": includes_accessories

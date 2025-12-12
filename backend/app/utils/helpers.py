@@ -1,5 +1,5 @@
 import re
-from typing import Optional
+from typing import Optional, Tuple
 from loguru import logger
 
 
@@ -110,3 +110,106 @@ def validate_price(price: int, official_price: int, threshold: float = 2.0) -> b
         logger.warning(f"Price {price} seems too high compared to official price {official_price}")
         return False
     return True
+
+
+def convert_capacity_format(capacity: str, retailer: str) -> str:
+    """
+    Convert capacity format based on retailer requirements.
+
+    Rules:
+    - PChome & MOMO: Use "256G" instead of "256GB"
+    - Coupang & SOGI: Use "256GB"
+
+    Args:
+        capacity: Original capacity string (e.g., "256GB", "42mm", "標準")
+        retailer: Retailer name (MOMO, PChome, Coupang, SOGI)
+
+    Returns:
+        Converted capacity string
+    """
+    retailer_upper = retailer.upper()
+
+    # Only convert storage capacities (GB, TB)
+    if "GB" in capacity or "TB" in capacity:
+        if retailer_upper in ["PCHOME", "MOMO"]:
+            # Convert 256GB -> 256G, 1TB -> 1T
+            capacity = capacity.replace("GB", "G").replace("TB", "T")
+        elif retailer_upper in ["COUPANG", "SOGI"]:
+            # Ensure GB/TB format (already standard)
+            if capacity.endswith("G") and not capacity.endswith("GB"):
+                capacity = capacity.replace("G", "GB")
+            if capacity.endswith("T") and not capacity.endswith("TB"):
+                capacity = capacity.replace("T", "TB")
+
+    return capacity
+
+
+def is_refurbished_product(title: str) -> bool:
+    """
+    Detect if product is refurbished/second-hand (福利品).
+
+    Args:
+        title: Product title text
+
+    Returns:
+        True if product is refurbished, False otherwise
+    """
+    if not title:
+        return False
+
+    refurbished_keywords = [
+        "福利品", "二手", "整新", "展示機", "Demo",
+        "refurbished", "used", "官翻", "翻新"
+    ]
+
+    return any(keyword.lower() in title.lower() for keyword in refurbished_keywords)
+
+
+def is_dealer_listing(price: int, official_price: int) -> bool:
+    """
+    Detect if listing is from a dealer (經銷放盤) rather than for consumers.
+
+    Rule: If price is in the range of 100,000+ and significantly higher than official price,
+    it's likely a dealer listing (放盤), not for end consumers.
+
+    Args:
+        price: Listed price
+        official_price: Official retail price
+
+    Returns:
+        True if it appears to be a dealer listing
+    """
+    if price is None:
+        return False
+
+    # Dealer listings typically:
+    # 1. Are very high (100,000+)
+    # 2. Much higher than official price (> 3x)
+    if price >= 100000 and price > official_price * 3:
+        logger.warning(f"Price {price} appears to be dealer listing (放盤), not for consumers")
+        return True
+
+    return False
+
+
+def detect_momo_stock_indicators(html_text: str) -> Tuple[bool, bool]:
+    """
+    Detect MOMO-specific stock indicators.
+
+    MOMO rules:
+    - 右下角顯示 "速" = 有貨 (in stock)
+    - 右下角顯示 "登記" = 缺貨 (out of stock)
+
+    Args:
+        html_text: HTML content to search
+
+    Returns:
+        Tuple of (has_speed_indicator, has_register_indicator)
+    """
+    if not html_text:
+        return False, False
+
+    has_speed = "速" in html_text
+    has_register = "登記" in html_text
+
+    return has_speed, has_register

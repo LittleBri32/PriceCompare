@@ -111,6 +111,48 @@ Different retailers use different capacity formats in their search results:
 - **Coupang Cashback** (iPhone only): Extract 酷澎幣 information from detail page
 - **Product Links**: Always capture direct product page URLs for all categories
 
+#### Retailer-Specific Stock Detection Rules
+
+**MOMO**:
+- Right corner displays "速" = In stock (現貨)
+- Right corner displays "登記" = Out of stock (缺貨)
+- Only record prices when in stock
+- Always save product_url even when out of stock
+
+**PChome**:
+- Check if dropdown selection is available
+- Available dropdown = In stock
+- Disabled dropdown = Out of stock
+
+**Coupang**:
+- No search results = Out of stock (缺貨)
+- Search results found = In stock
+
+**SOGI**:
+- Use Google search with "型號 + 容量 + 手機王" format
+- Extract sogi.com.tw product page link from Google results
+- Visit the product page to get price
+
+#### Exclusion Rules
+
+1. **Refurbished Products** (福利品):
+   - Keywords: 福利品, 二手, 整新, 展示機, Demo, refurbished, used, 官翻, 翻新
+   - All retailers must filter out refurbished products
+
+2. **Dealer Listings** (經銷放盤):
+   - Price >= 100,000 AND price > official_price * 3 = Dealer listing
+   - These are wholesale/dealer prices, not for end consumers
+   - Should be filtered in service layer
+
+3. **Accessory Products**:
+   - Check if title contains product model
+   - Exclude phone cases, screen protectors, etc.
+
+#### Product Aliases
+
+- iPad11 11吋（2025）= iPad A16
+- Scrapers may need to try multiple names to find products
+
 ### Initial Setup
 After first deployment, you'll need to:
 

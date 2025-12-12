@@ -4,7 +4,12 @@ from urllib.parse import quote, urljoin
 from bs4 import BeautifulSoup
 from loguru import logger
 from .base import BaseScraper
-from ..utils.helpers import extract_cashback, detect_accessories
+from ..utils.helpers import (
+    extract_cashback,
+    detect_accessories,
+    convert_capacity_format,
+    is_refurbished_product
+)
 
 
 class CoupangScraper(BaseScraper):
@@ -15,10 +20,19 @@ class CoupangScraper(BaseScraper):
         self.base_url = "https://www.coupang.com.tw"
 
     def build_search_url(self, model: str, capacity: str) -> str:
-        """Build Coupang search URL"""
+        """
+        Build Coupang search URL.
+
+        Coupang rules:
+        - Uses "256GB" format (standard format)
+        - 當搜不到產品，代表缺貨
+        """
+        # Coupang 使用標準的 GB/TB 格式
+        converted_capacity = convert_capacity_format(capacity, "Coupang")
+
         # Coupang 的搜尋路徑通常是 /np/search
         # channel=user 是模擬使用者行為的常見參數
-        search_query = f"{model} {capacity}"
+        search_query = f"{model} {converted_capacity}"
         encoded_query = quote(search_query)
         return f"{self.base_url}/np/search?component=&q={encoded_query}&channel=user"
 
@@ -57,24 +71,30 @@ class CoupangScraper(BaseScraper):
             target_product = None
 
             # 標題過濾邏輯：Coupang 很容易搜到周邊配件，必須檢查標題
-            for item in product_items[:5]: # 檢查前 5 個結果
+            for item in product_items[:5]:  # 檢查前 5 個結果
                 title_elem = item.select_one('.name')
                 if not title_elem:
                     continue
-                
+
                 title_text = title_elem.get_text(strip=True)
-                
-                # 排除明顯的配件關鍵字（如果 helper 沒有過濾掉的話）
-                # 並確認標題包含型號
-                if model.lower() in title_text.lower():
-                    # 簡單檢查是否為福利品/二手機 (Coupang 也有翻新機)
-                    if "福利品" not in title_text and "二手" not in title_text:
-                        target_product = item
-                        break
-            
-            # 如果找不到完美匹配，退回第一個結果
-            if not target_product:
-                target_product = product_items[0]
+
+                # 1. 確認標題包含型號
+                if model.lower() not in title_text.lower():
+                    continue
+
+                # 2. 排除福利品/二手機 (Coupang 也有翻新機)
+                if is_refurbished_product(title_text):
+                    logger.info(f"Skipping refurbished product: {title_text}")
+                    continue
+
+                # 找到符合的產品
+                target_product = item
+                break
+
+            # 如果找不到符合的產品，可能都是配件或福利品
+            if not target_product and product_items:
+                logger.warning(f"No suitable products found for {model} {capacity} on Coupang")
+                return self._create_empty_result()
 
             # 1. 提取價格
             # Coupang 價格通常在 strong.price-value

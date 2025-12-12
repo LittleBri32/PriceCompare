@@ -2,7 +2,11 @@ from typing import Dict
 from bs4 import BeautifulSoup
 from loguru import logger
 from .base import BaseScraper
-from ..utils.helpers import detect_accessories
+from ..utils.helpers import (
+    detect_accessories,
+    convert_capacity_format,
+    is_refurbished_product
+)
 
 
 class PChomeScraper(BaseScraper):
@@ -14,16 +18,27 @@ class PChomeScraper(BaseScraper):
         self.search_base = "https://24h.pchome.com.tw/search/v4/web"
 
     def build_search_url(self, model: str, capacity: str) -> str:
-        """Build PChome search URL"""
+        """
+        Build PChome search URL.
+
+        Important: PChome requires "256G" format, not "256GB"
+        """
         from urllib.parse import quote
-        search_query = f"{model} {capacity}"
+
+        # Convert capacity format for PChome (256GB -> 256G)
+        converted_capacity = convert_capacity_format(capacity, "PChome")
+
+        search_query = f"{model} {converted_capacity}"
         encoded_query = quote(search_query)
         return f"{self.search_base}?q={encoded_query}"
 
     async def scrape_product(self, model: str, capacity: str) -> Dict:
         """
         Scrape PChome for product information.
-        Special feature: Handles both 現貨 and 預購 listings
+
+        PChome rules:
+        - 看是否可下拉選購來判斷庫存
+        - 排除福利品
         """
         try:
             search_url = self.build_search_url(model, capacity)
@@ -39,8 +54,29 @@ class PChomeScraper(BaseScraper):
                 logger.warning(f"No products found for {model} {capacity} on PChome")
                 return self._create_empty_result()
 
-            # Get first product
-            first_product = product_items[0]
+            # 尋找第一個非福利品的產品
+            first_product = None
+            for item in product_items[:5]:
+                # 檢查標題
+                title_elem = item.select_one('.name, .prod_name, h5')
+                if not title_elem:
+                    continue
+
+                title_text = title_elem.get_text(strip=True)
+
+                # 排除福利品
+                if is_refurbished_product(title_text):
+                    logger.info(f"Skipping refurbished product: {title_text}")
+                    continue
+
+                # 找到符合的產品
+                first_product = item
+                break
+
+            # 如果都是福利品，就返回空結果
+            if not first_product:
+                logger.warning(f"All products are refurbished for {model} {capacity} on PChome")
+                return self._create_empty_result()
 
             # Extract price
             price_elem = first_product.select_one('.price, .value')
