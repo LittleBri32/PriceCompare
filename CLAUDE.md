@@ -4,7 +4,7 @@
 
 ## 專案概述
 
-PriceComparer 是一個 iPhone 價格比較系統，用於追蹤和比較台灣四大零售商（MOMO、PChome、Coupang、SOGI）的 iPhone 價格。系統使用 FastAPI + PostgreSQL 作為後端，Next.js + TypeScript + Tailwind CSS 作為前端，並透過 Docker Compose 進行部署。
+PriceComparer 是一個 Apple 產品價格比較系統，用於追蹤和比較台灣四大零售商（MOMO、PChome、Coupang、SOGI）的 Apple 產品價格。系統支援多種產品類別：iPhone、iPad、AirPods、Apple Watch。系統使用 FastAPI + PostgreSQL 作為後端，Next.js + TypeScript + Tailwind CSS 作為前端，並透過 Docker Compose 進行部署。
 
 ## 核心功能
 
@@ -15,10 +15,11 @@ PriceComparer 是一個 iPhone 價格比較系統，用於追蹤和比較台灣�
    - 包含速率限制和錯誤處理
 
 2. **價格比較表**
-   - 顯示所有 iPhone 型號和容量的當前價格
+   - 顯示所有 Apple 產品型號的當前價格
+   - 支援 4 種產品類別：iPhone、iPad、AirPods、Apple Watch
    - 自動標示最低價格
-   - 顯示庫存狀態（現貨/預購/缺貨）
-   - 特殊資訊：MOMO 優惠券、Coupang 酷澎幣回饋、配件包含
+   - 顯示庫存狀態（現貨/預購/缺貨，僅限 iPhone）
+   - 特殊資訊（僅限 iPhone）：MOMO 優惠券、Coupang 酷澎幣回饋、配件包含
 
 3. **價格變動報告**
    - 每日價格變動追蹤
@@ -73,7 +74,14 @@ Next.js Application (App Router)
 ### 資料庫設計
 
 **Products Table**
-- 儲存 iPhone 產品資訊（型號、容量、官方售價）
+- 儲存 Apple 產品資訊（型號、容量/規格、官方售價）
+- **category**: 產品類別 (iPhone, iPad, AirPods, Watch)
+- **model**: 產品型號（例如："iPhone 17 Pro", "iPad Air 7 (M3) 11吋"）
+- **capacity**: 彈性欄位，根據產品類別有不同含義：
+  - iPhone/iPad: 儲存容量（256GB, 512GB, 1TB, 2TB）
+  - Watch: 螢幕尺寸（42mm, 46mm, 49mm）
+  - AirPods: 版本類型（標準, 主動降噪款）
+- **official_price**: 台灣官方售價（新台幣）
 - 唯一約束：(category, model, capacity)
 
 **Retailers Table**
@@ -96,6 +104,18 @@ Next.js Application (App Router)
 - **基礎爬蟲類別（BaseScraper）**
   - 提供通用功能：瀏覽器管理、速率限制、錯誤處理
   - 子類別只需實作特定的爬取邏輯
+
+- **容量格式處理**
+  - 不同零售商使用不同的容量格式：
+    - **PChome & MOMO**: 通常使用 "256G" 而非 "256GB"
+    - **Coupang & SOGI**: 通常使用 "256GB"
+  - 爬蟲在建立搜尋查詢時需處理兩種格式
+
+- **產品類別特定功能**
+  - **庫存狀態偵測**（僅限 iPhone）：解析 現貨/預購/缺貨
+  - **MOMO 優惠券偵測**（僅限 iPhone）：檢查商品頁面是否有優惠券
+  - **Coupang 回饋偵測**（僅限 iPhone）：從詳情頁提取酷澎幣資訊
+  - **商品連結**（所有類別）：必須捕獲直接商品頁面 URL
 
 ### 2. 價格變動計算
 ```python
@@ -139,6 +159,8 @@ else:
 ## 常見開發任務
 
 ### 新增產品型號
+
+iPhone 範例：
 ```bash
 curl -X POST http://localhost:8000/api/products \
   -H "Content-Type: application/json" \
@@ -147,6 +169,30 @@ curl -X POST http://localhost:8000/api/products \
     "model": "iPhone 17 Pro",
     "capacity": "256GB",
     "official_price": 39900
+  }'
+```
+
+iPad 範例：
+```bash
+curl -X POST http://localhost:8000/api/products \
+  -H "Content-Type: application/json" \
+  -d '{
+    "category": "iPad",
+    "model": "iPad Pro 13吋 (2024)",
+    "capacity": "512GB",
+    "official_price": 52900
+  }'
+```
+
+Apple Watch 範例：
+```bash
+curl -X POST http://localhost:8000/api/products \
+  -H "Content-Type: application/json" \
+  -d '{
+    "category": "Watch",
+    "model": "Series 11 Wi-Fi",
+    "capacity": "46mm",
+    "official_price": 13900
   }'
 ```
 
@@ -191,16 +237,23 @@ curl -X POST http://localhost:8000/api/prices/scrape/schedule
 2. **資料分析**
    - 價格趨勢預測
    - 最佳購買時機建議
+   - 跨類別價格比較分析
 
 3. **使用者功能**
-   - 價格追蹤和提醒
+   - 價格追蹤和提醒（LINE Bot 整合）
    - 收藏功能
    - 歷史價格圖表
+   - 產品篩選器（依類別、價格範圍）
 
 4. **效能優化**
    - Redis 快取優化
-   - 資料庫查詢優化
-   - 前端資料分頁
+   - 資料庫查詢優化（特別是跨 45 個產品的查詢）
+   - 前端資料分頁和虛擬滾動
+
+5. **爬蟲增強**
+   - 智能容量格式轉換（自動嘗試 256G 和 256GB）
+   - 圖片和規格比較
+   - 更準確的配件偵測
 
 ## 除錯指南
 
@@ -250,5 +303,5 @@ for price in latest_prices:
 
 ---
 
-最後更新：2025-12-11
-版本：1.0.0
+最後更新：2025-12-12
+版本：2.0.0 - 新增多類別產品支援（iPhone, iPad, AirPods, Watch）

@@ -68,7 +68,11 @@ exit
 
 這個腳本會自動新增：
 - 4 個零售商（MOMO、PChome、Coupang、SOGI）
-- 12 個 iPhone 產品（iPhone 17 系列）
+- 45 個 Apple 產品：
+  - 12 個 iPhone 產品（iPhone 17, Air, Pro, Pro Max）
+  - 24 個 iPad 產品（iPad 11, iPad 10, Air 7, Pro）
+  - 4 個 AirPods 產品（Pro 3, Pro 2, AirPods 4）
+  - 5 個 Apple Watch 產品（Series 11, SE3, Ultra 3）
 
 ### 方法 2: 透過 API 手動新增
 
@@ -130,9 +134,14 @@ python app/test_scrapers.py
 
 1. **檢查網站結構**
    - 在瀏覽器中開啟零售商網站
-   - 搜尋目標產品（例如：iPhone 15 256GB）
+   - 搜尋目標產品（例如：iPhone 17 256GB）
    - 按 F12 開啟開發者工具
    - 使用元素選擇器檢查價格、庫存狀態等元素
+
+   **注意容量格式差異**：
+   - PChome 和 MOMO 通常使用 "256G" 而非 "256GB"
+   - Coupang 和 SOGI 通常使用 "256GB"
+   - 如果搜尋不到結果，嘗試調整搜尋關鍵字的容量格式
 
 2. **更新選擇器**
 
@@ -156,6 +165,12 @@ python app/test_scrapers.py
 - 檢查網站是否需要登入
 - 檢查 CSS 選擇器是否正確
 - 檢查網站是否使用動態載入（需要等待時間）
+- 確認容量格式是否正確（256G vs 256GB）
+
+**Q: 庫存狀態、優惠券、回饋資訊沒有抓到？**
+- 這些功能僅針對 iPhone 產品
+- iPad、AirPods、Watch 不會抓取這些資訊
+- 確認在 iPhone 產品詳情頁有這些元素
 
 **Q: 如何增加等待時間？**
 
@@ -433,10 +448,20 @@ SCRAPING_DELAY=5  # 5 秒
 
 ### 新增更多產品
 
-編輯 `backend/seed_data.py`，在 `products_data` 列表中新增：
+編輯 `backend/app/seed_data.py`，在 `products_data` 列表中新增：
 
 ```python
+# iPhone 範例
 {"category": "iPhone", "model": "iPhone 16", "capacity": "128GB", "official_price": 27900},
+
+# iPad 範例
+{"category": "iPad", "model": "iPad mini 7", "capacity": "128GB", "official_price": 16900},
+
+# AirPods 範例
+{"category": "AirPods", "model": "AirPods Max", "capacity": "標準", "official_price": 19900},
+
+# Watch 範例
+{"category": "Watch", "model": "Ultra 2 LTE", "capacity": "49mm", "official_price": 26900},
 ```
 
 然後重新執行：
@@ -471,3 +496,11 @@ docker-compose exec backend python app/seed_data.py
 - `PLAN.md` - 詳細實作計畫
 - `CLAUDE.md` - 專案技術文件
 - API 文件 - http://localhost:8000/docs
+
+
+
+
+## Test
+   docker-compose restart backend
+   docker-compose exec backend bash
+   python test_scrapers.py

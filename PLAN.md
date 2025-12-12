@@ -12,7 +12,7 @@ This document contains the complete implementation plan for the PriceComparer sy
 
 ## Project Overview
 
-Build a price comparison system for iPhones across multiple Taiwanese retailers (MOMO, PChome, Coupang, SOGI) with automated web scraping, historical price tracking, and visual price change reports.
+Build a price comparison system for Apple products (iPhone, iPad, AirPods, Apple Watch) across multiple Taiwanese retailers (MOMO, PChome, Coupang, SOGI) with automated web scraping, historical price tracking, and visual price change reports.
 
 ## Architecture Decisions
 
@@ -25,20 +25,29 @@ Build a price comparison system for iPhones across multiple Taiwanese retailers 
 
 ## Key Features
 
-1. **Automated Price Scraping**: Daily automated scraping of iPhone prices from 4 major retailers
-2. **Price Comparison Table**: Visual table showing current prices across all models and capacities
-3. **Price Change Reports**: Daily reports showing price changes with color-coded indicators
-4. **Stock Status Tracking**: Real-time tracking of product availability (現貨/預購/缺貨)
-5. **Special Features**:
+1. **Automated Price Scraping**: Daily automated scraping of Apple product prices from 4 major retailers
+2. **Multi-Category Support**: Track prices for iPhone, iPad, AirPods, and Apple Watch products
+3. **Price Comparison Table**: Visual table showing current prices across all models and capacities
+4. **Price Change Reports**: Daily reports showing price changes with color-coded indicators
+5. **Stock Status Tracking**: Real-time tracking of iPhone availability (現貨/預購/缺貨)
+6. **Special Features** (iPhone only):
    - MOMO coupon detection
    - Coupang cashback (酷澎幣) information
    - Accessories inclusion detection
-6. **Lowest Price Highlighting**: Automatic identification of best deals
+7. **Lowest Price Highlighting**: Automatic identification of best deals
+8. **Flexible Capacity Handling**: Support for different capacity formats (storage, screen size, variants)
 
 ## Database Schema
 
 ### Products Table
-- Stores iPhone models with capacities and official prices
+- Stores Apple product information across multiple categories
+- **category**: Product category (iPhone, iPad, AirPods, Watch)
+- **model**: Product model name (e.g., "iPhone 17 Pro", "iPad Air 7 (M3) 11吋")
+- **capacity**: Flexible field for product variants:
+  - Storage capacity for iPhone/iPad (256GB, 512GB, 1TB, 2TB)
+  - Screen size for Watch (42mm, 46mm, 49mm)
+  - Variant type for AirPods (標準, 主動降噪款)
+- **official_price**: Official Taiwan retail price in NTD
 - Unique constraint on (category, model, capacity)
 
 ### Retailers Table
@@ -90,22 +99,42 @@ The scrapers are template implementations that need to be adjusted based on the 
 3. Test each scraper individually
 4. Respect robots.txt and rate limiting
 
+#### Capacity Format Handling
+Different retailers use different capacity formats in their search results:
+- **PChome & MOMO**: Often use "256G" instead of "256GB"
+- **Coupang & SOGI**: Usually use "256GB"
+- Scrapers should handle both formats when building search queries
+
+#### Product-Specific Features
+- **Stock Status Detection** (iPhone only): Parse for 現貨/預購/缺貨
+- **MOMO Coupon Detection** (iPhone only): Check for coupon availability in product page
+- **Coupang Cashback** (iPhone only): Extract 酷澎幣 information from detail page
+- **Product Links**: Always capture direct product page URLs for all categories
+
 ### Initial Setup
 After first deployment, you'll need to:
 
-1. Seed the database with products and retailers
+1. Seed the database with products and retailers:
+   - 4 retailers (MOMO, PChome, Coupang, SOGI)
+   - 45 Apple products across 4 categories:
+     - 12 iPhone models (iPhone 17, Air, Pro, Pro Max)
+     - 24 iPad models (iPad 11, iPad 10, Air 7, Pro)
+     - 4 AirPods models (Pro 3, Pro 2, AirPods 4)
+     - 5 Apple Watch models (Series 11, SE3, Ultra 3)
 2. Run initial scraping to populate price data
-3. Verify data accuracy
+3. Verify data accuracy and adjust CSS selectors as needed
 
 ### Future Enhancements
 
 Post-MVP features to consider:
-- Price alert notifications
-- Price prediction using ML
-- Support for other Apple products
+- Price alert notifications (email/LINE)
+- Price prediction using ML and historical data
+- Support for more retailers
+- Support for other product categories (Mac, Vision Pro)
 - Export reports to Excel/PDF
-- Mobile app
+- Mobile app or responsive mobile UI
 - User authentication and personalization
+- Price history charts and trend visualization
 
 ## Troubleshooting
 
