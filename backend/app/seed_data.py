@@ -64,10 +64,10 @@ def seed_products(db: Session):
         {"category": "iPhone", "model": "iPhone 17", "capacity": "256GB", "official_price": 29900},
         {"category": "iPhone", "model": "iPhone 17", "capacity": "512GB", "official_price": 36900},
 
-        # iPhone Air
-        {"category": "iPhone", "model": "iPhone Air", "capacity": "256GB", "official_price": 36900},
-        {"category": "iPhone", "model": "iPhone Air", "capacity": "512GB", "official_price": 43900},
-        {"category": "iPhone", "model": "iPhone Air", "capacity": "1TB", "official_price": 50900},
+        # iPhone 17 Air
+        {"category": "iPhone", "model": "iPhone 17 Air", "capacity": "256GB", "official_price": 36900},
+        {"category": "iPhone", "model": "iPhone 17 Air", "capacity": "512GB", "official_price": 43900},
+        {"category": "iPhone", "model": "iPhone 17 Air", "capacity": "1TB", "official_price": 50900},
 
         # iPhone 17 Pro
         {"category": "iPhone", "model": "iPhone 17 Pro", "capacity": "256GB", "official_price": 39900},
@@ -83,8 +83,8 @@ def seed_products(db: Session):
         # ===== iPad 系列 =====
         # iPad 11 11吋 (2025)
         {"category": "iPad", "model": "iPad 11 11吋 (2025)", "capacity": "128GB", "official_price": 10900},
-        {"category": "iPad", "model": "iPad 11 11吋 (2025)", "capacity": "256GB", "official_price": 13900},
-        {"category": "iPad", "model": "iPad 11 11吋 (2025)", "capacity": "512GB", "official_price": 20900},
+        {"category": "iPad", "model": "iPad 11 11吋 (2025)", "capacity": "256GB", "official_price": 19900},
+        {"category": "iPad", "model": "iPad 11 11吋 (2025)", "capacity": "512GB", "official_price": 21400},
 
         # iPad 10 10.9吋 (2022)
         {"category": "iPad", "model": "iPad 10 10.9吋 (2022)", "capacity": "64GB", "official_price": 10290},
