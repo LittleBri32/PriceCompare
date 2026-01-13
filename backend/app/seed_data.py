@@ -64,10 +64,10 @@ def seed_products(db: Session):
         {"category": "iPhone", "model": "iPhone 17", "capacity": "256GB", "official_price": 29900},
         {"category": "iPhone", "model": "iPhone 17", "capacity": "512GB", "official_price": 36900},
 
-        # iPhone 17 Air
-        {"category": "iPhone", "model": "iPhone 17 Air", "capacity": "256GB", "official_price": 36900},
-        {"category": "iPhone", "model": "iPhone 17 Air", "capacity": "512GB", "official_price": 43900},
-        {"category": "iPhone", "model": "iPhone 17 Air", "capacity": "1TB", "official_price": 50900},
+        # iPhone Air
+        {"category": "iPhone", "model": "iPhone Air", "capacity": "256GB", "official_price": 36900},
+        {"category": "iPhone", "model": "iPhone Air", "capacity": "512GB", "official_price": 43900},
+        {"category": "iPhone", "model": "iPhone Air", "capacity": "1TB", "official_price": 50900},
 
         # iPhone 17 Pro
         {"category": "iPhone", "model": "iPhone 17 Pro", "capacity": "256GB", "official_price": 39900},
