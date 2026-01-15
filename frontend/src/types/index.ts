@@ -76,3 +76,12 @@ export interface Summary {
   average_discount_percentage: number;
   products_with_prices: number;
 }
+
+// Scraping Status
+export interface ScrapingStatus {
+    is_running: boolean;
+    progress: number;
+    total: number;
+    scraped: number;
+    message: string;
+}

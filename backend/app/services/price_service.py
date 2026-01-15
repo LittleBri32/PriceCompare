@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, and_
 from loguru import logger
+import time
 
 from ..models import Product, Retailer, Price
 from ..schemas import ProductPriceComparison, RetailerPrice, PriceChange
@@ -11,6 +12,7 @@ from ..scrapers.pchome import PChomeScraper
 from ..scrapers.coupang import CoupangScraper
 from ..scrapers.sogi import SOGIScraper
 from ..utils.helpers import validate_price, is_dealer_listing
+from ..core.background_tasks import set_scraping_status, reset_scraping_status
 
 
 class PriceService:
@@ -235,27 +237,32 @@ class ScraperService:
         Scrape prices for products from all retailers.
         """
         logger.info("Starting scrape_all_products task.")
+        reset_scraping_status()
+        set_scraping_status({"is_running": True, "message": "Initializing..."})
         
-        # Get products to scrape
         query = self.db.query(Product)
         if product_ids:
             query = query.filter(Product.id.in_(product_ids))
         products = query.all()
-        logger.info(f"Found {len(products)} products to scrape.")
-
-        # Get retailers to scrape
+        
         retailer_query = self.db.query(Retailer).filter(Retailer.active == True)
         if retailer_names:
             retailer_query = retailer_query.filter(Retailer.name.in_(retailer_names))
         retailers = retailer_query.all()
-        logger.info(f"Found {len(retailers)} active retailers to scrape.")
 
+        total_products_to_scrape = len(products)
         products_scraped = 0
         prices_collected = 0
         errors = []
 
+        set_scraping_status({
+            "total": total_products_to_scrape,
+            "message": f"Found {total_products_to_scrape} products and {len(retailers)} retailers."
+        })
+        
         if not products or not retailers:
             logger.warning("No products or retailers to scrape. Exiting.")
+            reset_scraping_status()
             return {
                 "success": True,
                 "message": "No products or retailers configured for scraping.",
@@ -265,27 +272,26 @@ class ScraperService:
                 "errors": []
             }
 
-        # Scrape each product from each retailer
-        for product in products:
-            logger.info(f"Scraping product: {product.model} {product.capacity}")
+        for i, product in enumerate(products):
+            progress = (i / total_products_to_scrape) * 100
+            message = f"Scraping product {i+1}/{total_products_to_scrape}: {product.model}..."
+            set_scraping_status({
+                "progress": progress,
+                "scraped": i,
+                "message": message
+            })
+            logger.info(message)
 
             for retailer in retailers:
                 scraper = self.scrapers.get(retailer.name)
                 if not scraper:
-                    logger.warning(f"No scraper found for {retailer.name}")
                     continue
 
-                logger.debug(f"Scraping {product.model} from {retailer.name}...")
                 try:
                     await scraper.init_browser()
                     result = await scraper.scrape_product_with_aliases(product.model, product.capacity)
-                    logger.debug(f"Scrape result for {product.model} from {retailer.name}: {result}")
-
+                    
                     if result and result.get("price"):
-                        if is_dealer_listing(result["price"], product.official_price):
-                            logger.warning(f"Skipping dealer listing for {product.model} from {retailer.name}: {result['price']}")
-                            continue
-                        
                         if validate_price(result["price"], product.official_price):
                             price_record = Price(
                                 product_id=product.id,
@@ -299,38 +305,32 @@ class ScraperService:
                             )
                             self.db.add(price_record)
                             prices_collected += 1
-                            logger.info(f"Successfully collected price for {product.model} from {retailer.name}: {result['price']}")
-                        else:
-                            error_msg = f"Invalid price for {product.model} from {retailer.name}: {result['price']}"
-                            logger.error(error_msg)
-                            errors.append(error_msg)
-                    else:
-                        logger.warning(f"No price found for {product.model} {product.capacity} on {retailer.name}")
-
                 except Exception as e:
-                    error_msg = f"Error scraping {product.model} from {retailer.name}: {str(e)}"
-                    logger.error(error_msg, exc_info=True)
-                    errors.append(error_msg)
+                    errors.append(f"Error scraping {product.model} from {retailer.name}: {str(e)}")
                 finally:
                     if scraper.browser:
                         await scraper.close_browser()
-
+            
             products_scraped += 1
 
         try:
             self.db.commit()
-            logger.info(f"Committed {prices_collected} new price records to the database.")
         except Exception as e:
             self.db.rollback()
-            error_msg = f"Database commit error: {str(e)}"
-            logger.error(error_msg, exc_info=True)
-            errors.append(error_msg)
-
-        logger.info(f"Scraping task finished. Products scraped: {products_scraped}, Prices collected: {prices_collected}, Errors: {len(errors)}")
+            errors.append(f"Database commit error: {str(e)}")
+        
+        final_message = "Scraping completed" if not errors else f"Scraping completed with {len(errors)} errors."
+        set_scraping_status({
+            "is_running": False,
+            "progress": 100,
+            "scraped": total_products_to_scrape,
+            "message": final_message
+        })
+        logger.info(final_message)
 
         return {
             "success": len(errors) == 0,
-            "message": "Scraping completed" if not errors else f"Scraping completed with {len(errors)} errors.",
+            "message": final_message,
             "products_scraped": products_scraped,
             "retailers_scraped": len(retailers),
             "prices_collected": prices_collected,

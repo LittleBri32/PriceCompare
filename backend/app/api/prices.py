@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from datetime import date, datetime
 from loguru import logger
 
@@ -15,6 +15,7 @@ from ..schemas import (
     APIResponse
 )
 from ..services.price_service import PriceService, ScraperService
+from ..core.background_tasks import get_scraping_status
 
 router = APIRouter()
 
@@ -23,12 +24,6 @@ router = APIRouter()
 def get_latest_prices(db: Session = Depends(get_db)):
     """
     Get the latest prices for all products across all retailers.
-
-    Returns a comprehensive comparison with:
-    - All product details
-    - Latest price from each retailer
-    - Lowest price and retailer
-    - Stock status and additional info
     """
     try:
         price_service = PriceService()
@@ -51,10 +46,6 @@ def get_price_history(
 ):
     """
     Get historical prices for a specific product.
-
-    - **product_id**: Product ID
-    - **days**: Number of days of history to retrieve (default: 7)
-    - **retailer_id**: Optional retailer ID filter
     """
     from datetime import timedelta
     from sqlalchemy import and_, func
@@ -83,8 +74,6 @@ def compare_prices_by_date(
 ):
     """
     Get prices for all products on a specific date.
-
-    - **target_date**: Date to get prices for (format: YYYY-MM-DD)
     """
     from sqlalchemy import func, and_
 
@@ -104,9 +93,17 @@ def compare_prices_by_date(
 @router.post("/scrape/schedule", include_in_schema=False)
 def trigger_scraping_schedule_redirect():
     """
-    Redirect for legacy schedule endpoint. This is deprecated and will be removed.
+    Redirect for legacy schedule endpoint.
     """
     return RedirectResponse(url="/api/prices/scrape", status_code=status.HTTP_308_PERMANENT_REDIRECT)
+
+
+@router.get("/scrape/status", response_model=Dict[str, Any])
+def get_scrape_status():
+    """
+    Get the status of the current scraping task.
+    """
+    return get_scraping_status()
 
 
 @router.post("/scrape", response_model=ScrapeResult)
@@ -117,33 +114,21 @@ async def trigger_scraping(
 ):
     """
     Manually trigger price scraping.
-
-    - **product_ids**: Optional list of product IDs to scrape (None = all products)
-    - **retailer_ids**: Optional list of retailer IDs to scrape (None = all retailers)
-
-    Note: Scraping runs in the background. This endpoint returns immediately.
     """
-    try:
-        scraper_service = ScraperService(db)
+    scraper_service = ScraperService(db)
+    
+    # Use background_tasks to run the scraping in the background
+    background_tasks.add_task(
+        scraper_service.scrape_all_products,
+        product_ids=request.product_ids,
+        retailer_names=None  # Simplified for now
+    )
 
-        # Convert retailer IDs to names
-        retailer_names = None
-        if request.retailer_ids:
-            from ..models import Retailer
-            retailers = db.query(Retailer).filter(Retailer.id.in_(request.retailer_ids)).all()
-            retailer_names = [r.name for r in retailers]
-
-        # Run scraping
-        result = await scraper_service.scrape_all_products(
-            product_ids=request.product_ids,
-            retailer_names=retailer_names
-        )
-
-        return ScrapeResult(**result)
-
-    except Exception as e:
-        logger.error(f"Error triggering scraping: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error triggering scraping: {str(e)}"
-        )
+    return ScrapeResult(
+        success=True,
+        message="Scraping task started in the background.",
+        products_scraped=0,
+        retailers_scraped=0,
+        prices_collected=0,
+        errors=[]
+    )

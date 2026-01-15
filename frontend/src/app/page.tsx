@@ -1,8 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { fetchLatestPrices, triggerScraping, fetchSummary } from '@/lib/api';
-import { ProductPriceComparison, Summary } from '@/types';
+import { useEffect, useState, useRef } from 'react';
+import {
+  fetchLatestPrices,
+  triggerScraping,
+  fetchSummary,
+  fetchScrapingStatus
+} from '@/lib/api';
+import { ProductPriceComparison, Summary, ScrapingStatus } from '@/types';
 import PriceTable from '@/components/PriceTable';
 import LoadingSpinner from '@/components/LoadingSpinner';
 import { exportToCSV } from '@/lib/utils';
@@ -35,27 +40,77 @@ function SummaryCard({ title, value, unit }: { title: string; value: string; uni
   );
 }
 
+function ProgressBar({ progress, message }: { progress: number; message: string }) {
+  return (
+    <div className="w-full bg-gray-200 rounded-full h-8 dark:bg-gray-700 my-4">
+      <div
+        className="bg-blue-600 h-8 rounded-full text-white text-sm flex items-center justify-center"
+        style={{ width: `${progress}%` }}
+      >
+        {`${Math.round(progress)}%`}
+      </div>
+      <p className="text-center text-sm text-gray-600 mt-1">{message}</p>
+    </div>
+  );
+}
+
 export default function Home() {
   const [prices, setPrices] = useState<ProductPriceComparison[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [scraping, setScraping] = useState(false);
+  const [scrapingStatus, setScrapingStatus] = useState<ScrapingStatus | null>(null);
+  const pollingRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     loadData();
+    checkScrapingStatus();
   }, []);
+
+  const checkScrapingStatus = async () => {
+    try {
+      const status = await fetchScrapingStatus();
+      setScrapingStatus(status);
+      if (status.is_running && !pollingRef.current) {
+        startPolling();
+      }
+    } catch (err) {
+      console.error('Error checking scraping status:', err);
+    }
+  };
+  
+  const startPolling = () => {
+    if (pollingRef.current) return;
+    pollingRef.current = setInterval(async () => {
+      try {
+        const status = await fetchScrapingStatus();
+        setScrapingStatus(status);
+        if (!status.is_running) {
+          stopPolling();
+          await loadData();
+        }
+      } catch (err) {
+        console.error('Error polling scraping status:', err);
+        stopPolling();
+      }
+    }, 2000);
+  };
+
+  const stopPolling = () => {
+    if (pollingRef.current) {
+      clearInterval(pollingRef.current);
+      pollingRef.current = null;
+    }
+  };
 
   const loadData = async () => {
     try {
       setLoading(true);
       setError(null);
-
       const [pricesData, summaryData] = await Promise.all([
         fetchLatestPrices(),
         fetchSummary(),
       ]);
-
       setPrices(pricesData);
       setSummary(summaryData);
     } catch (err) {
@@ -68,15 +123,12 @@ export default function Home() {
 
   const handleManualScrape = async () => {
     try {
-      setScraping(true);
       await triggerScraping();
-      alert('開始爬取價格資料，請稍後重新整理頁面查看最新資料');
-      await loadData(); // Reload data after scraping
+      alert('已開始在背景爬取價格資料，請稍候。');
+      startPolling();
     } catch (err) {
       console.error('Error triggering scraping:', err);
       alert('觸發爬取失敗，請稍後再試');
-    } finally {
-      setScraping(false);
     }
   };
 
@@ -104,7 +156,6 @@ export default function Home() {
 
   return (
     <div>
-      {/* Title */}
       <div className="mb-6">
         <h1 className="text-3xl font-bold text-gray-800">Apple 產品價格總覽</h1>
         <p className="text-sm text-gray-500 mt-1">
@@ -112,7 +163,6 @@ export default function Home() {
         </p>
       </div>
 
-      {/* Summary Section */}
       {summary && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
           <SummaryCard title="追蹤產品總數" value={summary.total_products.toString()} unit="項" />
@@ -122,21 +172,20 @@ export default function Home() {
         </div>
       )}
 
-      {/* Actions */}
       <div className="mb-6 flex gap-4">
         <button
           onClick={loadData}
-          disabled={loading || scraping}
+          disabled={scrapingStatus?.is_running}
           className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 transition-colors"
         >
           重新整理
         </button>
         <button
           onClick={handleManualScrape}
-          disabled={scraping}
+          disabled={scrapingStatus?.is_running}
           className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:bg-gray-400 transition-colors"
         >
-          {scraping ? '爬取中...' : '手動更新價格'}
+          {scrapingStatus?.is_running ? '爬取中...' : '手動更新價格'}
         </button>
         <button
           onClick={handleExport}
@@ -145,11 +194,16 @@ export default function Home() {
           匯出 CSV
         </button>
       </div>
+
+      {scrapingStatus?.is_running && (
+        <ProgressBar
+          progress={scrapingStatus.progress}
+          message={scrapingStatus.message}
+        />
+      )}
       
-      {/* Price Table */}
       <PriceTable data={prices} />
 
-      {/* Info Section */}
       <div className="mt-8 p-6 bg-blue-50 rounded-lg">
         <h3 className="font-semibold text-lg mb-3">說明:</h3>
         <ul className="list-disc list-inside space-y-2 text-sm text-gray-700">

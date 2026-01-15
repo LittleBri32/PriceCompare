@@ -4,7 +4,8 @@ import {
   ProductPriceComparison,
   ScrapeResult,
   Price,
-  Summary
+  Summary,
+  ScrapingStatus
 } from '@/types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -71,6 +72,11 @@ export async function triggerScraping(request?: {
 }): Promise<ScrapeResult> {
   // Explicitly setting the endpoint to /api/prices/scrape
   const response = await api.post('/api/prices/scrape', request || {});
+  return response.data;
+}
+
+export async function fetchScrapingStatus(): Promise<ScrapingStatus> {
+  const response = await api.get('/api/prices/scrape/status');
   return response.data;
 }
 
