@@ -233,30 +233,37 @@ class ScraperService:
     ) -> Dict:
         """
         Scrape prices for products from all retailers.
-
-        Args:
-            product_ids: List of product IDs to scrape (None = all products)
-            retailer_names: List of retailer names to scrape (None = all retailers)
-
-        Returns:
-            Dictionary with scraping results
         """
+        logger.info("Starting scrape_all_products task.")
+        
         # Get products to scrape
         query = self.db.query(Product)
         if product_ids:
             query = query.filter(Product.id.in_(product_ids))
         products = query.all()
+        logger.info(f"Found {len(products)} products to scrape.")
 
         # Get retailers to scrape
         retailer_query = self.db.query(Retailer).filter(Retailer.active == True)
         if retailer_names:
             retailer_query = retailer_query.filter(Retailer.name.in_(retailer_names))
         retailers = retailer_query.all()
+        logger.info(f"Found {len(retailers)} active retailers to scrape.")
 
         products_scraped = 0
-        retailers_scraped = 0
         prices_collected = 0
         errors = []
+
+        if not products or not retailers:
+            logger.warning("No products or retailers to scrape. Exiting.")
+            return {
+                "success": True,
+                "message": "No products or retailers configured for scraping.",
+                "products_scraped": 0,
+                "retailers_scraped": 0,
+                "prices_collected": 0,
+                "errors": []
+            }
 
         # Scrape each product from each retailer
         for product in products:
@@ -268,21 +275,17 @@ class ScraperService:
                     logger.warning(f"No scraper found for {retailer.name}")
                     continue
 
+                logger.debug(f"Scraping {product.model} from {retailer.name}...")
                 try:
-                    # Initialize browser for scraper
                     await scraper.init_browser()
-
-                    # Scrape product (with automatic alias fallback)
                     result = await scraper.scrape_product_with_aliases(product.model, product.capacity)
+                    logger.debug(f"Scrape result for {product.model} from {retailer.name}: {result}")
 
-                    # Save to database if price was found
-                    if result.get("price"):
-                        # Check for dealer listing (經銷放盤)
+                    if result and result.get("price"):
                         if is_dealer_listing(result["price"], product.official_price):
                             logger.warning(f"Skipping dealer listing for {product.model} from {retailer.name}: {result['price']}")
                             continue
-
-                        # Validate price
+                        
                         if validate_price(result["price"], product.official_price):
                             price_record = Price(
                                 product_id=product.id,
@@ -296,42 +299,40 @@ class ScraperService:
                             )
                             self.db.add(price_record)
                             prices_collected += 1
+                            logger.info(f"Successfully collected price for {product.model} from {retailer.name}: {result['price']}")
                         else:
-                            errors.append(f"Invalid price for {product.model} from {retailer.name}: {result['price']}")
+                            error_msg = f"Invalid price for {product.model} from {retailer.name}: {result['price']}"
+                            logger.error(error_msg)
+                            errors.append(error_msg)
                     else:
                         logger.warning(f"No price found for {product.model} {product.capacity} on {retailer.name}")
 
-                    # Close browser
-                    await scraper.close_browser()
-
                 except Exception as e:
                     error_msg = f"Error scraping {product.model} from {retailer.name}: {str(e)}"
-                    logger.error(error_msg)
+                    logger.error(error_msg, exc_info=True)
                     errors.append(error_msg)
-
-                    # Ensure browser is closed even on error
-                    try:
+                finally:
+                    if scraper.browser:
                         await scraper.close_browser()
-                    except:
-                        pass
 
             products_scraped += 1
 
-        # Commit all changes
         try:
             self.db.commit()
-            retailers_scraped = len(retailers)
+            logger.info(f"Committed {prices_collected} new price records to the database.")
         except Exception as e:
             self.db.rollback()
-            error_msg = f"Database error: {str(e)}"
-            logger.error(error_msg)
+            error_msg = f"Database commit error: {str(e)}"
+            logger.error(error_msg, exc_info=True)
             errors.append(error_msg)
+
+        logger.info(f"Scraping task finished. Products scraped: {products_scraped}, Prices collected: {prices_collected}, Errors: {len(errors)}")
 
         return {
             "success": len(errors) == 0,
-            "message": "Scraping completed" if len(errors) == 0 else f"Scraping completed with {len(errors)} errors",
+            "message": "Scraping completed" if not errors else f"Scraping completed with {len(errors)} errors.",
             "products_scraped": products_scraped,
-            "retailers_scraped": retailers_scraped,
+            "retailers_scraped": len(retailers),
             "prices_collected": prices_collected,
             "errors": errors
         }

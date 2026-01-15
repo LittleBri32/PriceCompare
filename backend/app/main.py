@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from .config import get_settings
 from .database import init_db
-from .api import products, prices, reports
+from .api import products, prices, reports, retailers
 
 # Core functionality
 from .core.logging import setup_logging, get_logger_with_context
@@ -75,6 +75,7 @@ app.add_exception_handler(Exception, generic_exception_handler)
 app.include_router(products.router, prefix=f"{settings.API_V1_PREFIX}/products", tags=["products"])
 app.include_router(prices.router, prefix=f"{settings.API_V1_PREFIX}/prices", tags=["prices"])
 app.include_router(reports.router, prefix=f"{settings.API_V1_PREFIX}/reports", tags=["reports"])
+app.include_router(retailers.router, prefix=f"{settings.API_V1_PREFIX}/retailers", tags=["retailers"])
 
 
 @app.get("/")
