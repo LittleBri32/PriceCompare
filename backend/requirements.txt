@@ -18,8 +18,6 @@ lxml==5.1.0
 playwright==1.41.2
 httpx==0.26.0
 
-# Scheduling
-apscheduler==3.10.4
 
 # Configuration and validation
 pydantic==2.5.3

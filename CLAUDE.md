@@ -1,5 +1,7 @@
 # PriceComparer - Claude Context Document
 
+你是一個資深軟體工程師，根據以下要求完成 PriceComparer 這項專案。
+
 這份文件提供 Claude 關於 PriceComparer 專案的完整上下文資訊，以便在未來的對話中能夠快速理解專案結構和設計決策。
 
 ## 專案概述
@@ -8,24 +10,17 @@ PriceComparer 是一個 Apple 產品價格比較系統，用於追蹤和比較�
 
 ## 核心功能
 
-1. **自動化價格爬取**
+1. **手動價格爬取**
    - 使用 Playwright 進行網頁爬蟲
-   - 每日自動執行（透過 APScheduler）
-   - 支援手動觸發
+   - 支援手動觸發爬取
    - 包含速率限制和錯誤處理
 
 2. **價格比較表**
    - 顯示所有 Apple 產品型號的當前價格
    - 支援 4 種產品類別：iPhone、iPad、AirPods、Apple Watch
    - 自動標示最低價格
-   - 顯示庫存狀態（現貨/預購/缺貨，僅限 iPhone）
-   - 特殊資訊（僅限 iPhone）：MOMO 優惠券、Coupang 酷澎幣回饋、配件包含
-
-3. **價格變動報告**
-   - 每日價格變動追蹤
-   - 計算公式：(現價/官方售價) - (前一天價格/官方售價)
-   - 顏色標示：綠色（上升）、紅色（下降）、灰色（持平）
-   - 僅顯示 MOMO、Coupang、SOGI 三家零售商
+   - 顯示庫存狀態（現貨/預購/缺貨）
+   - 特殊資訊：MOMO 優惠券、Coupang 酷澎幣回饋、配件包含
 
 ## 技術架構
 
@@ -37,8 +32,7 @@ FastAPI Application
 │   ├── prices.py - 價格查詢和爬取 API
 │   └── reports.py - 報告生成 API
 ├── Business Logic (services/)
-│   ├── price_service.py - 價格比較和分析邏輯
-│   └── scheduler.py - 自動化排程服務
+│   └── price_service.py - 價格比較和分析邏輯
 ├── Data Access (models.py, database.py)
 │   ├── Product - 產品資料模型
 │   ├── Retailer - 零售商資料模型
@@ -56,13 +50,10 @@ FastAPI Application
 Next.js Application (App Router)
 ├── app/
 │   ├── layout.tsx - 根布局（導航列、頁尾）
-│   ├── page.tsx - 首頁（價格總覽）
-│   └── reports/page.tsx - 報告頁（價格變動）
+│   └── page.tsx - 首頁（價格總覽）
 ├── components/
 │   ├── PriceTable.tsx - 價格比較表格
 │   ├── PriceCell.tsx - 單個價格單元格
-│   ├── ReportTable.tsx - 價格變動報告表格
-│   ├── DateSelector.tsx - 日期選擇器
 │   └── LoadingSpinner.tsx - 載入動畫
 ├── lib/
 │   ├── api.ts - API 客戶端（axios）
@@ -112,9 +103,9 @@ Next.js Application (App Router)
   - 爬蟲在建立搜尋查詢時需處理兩種格式
 
 - **產品類別特定功能**
-  - **庫存狀態偵測**（僅限 iPhone）：解析 現貨/預購/缺貨
-  - **MOMO 優惠券偵測**（僅限 iPhone）：檢查商品頁面是否有優惠券
-  - **Coupang 回饋偵測**（僅限 iPhone）：從詳情頁提取酷澎幣資訊
+  - **庫存狀態偵測**：解析 現貨/預購/缺貨
+  - **MOMO 優惠券偵測**：檢查商品頁面是否有優惠券
+  - **Coupang 回饋偵測**：從詳情頁提取酷澎幣資訊
   - **商品連結**（所有類別）：必須捕獲直接商品頁面 URL
 
 ### 2. 查價規則與實作細節
@@ -162,37 +153,19 @@ Next.js Application (App Router)
 - 爬蟲可能需要嘗試多個名稱來找到產品
 - 在搜尋時優先使用正式名稱
 
-### 3. 價格變動計算
-```python
-# 公式：相對於官方售價的比例變化
-current_ratio = current_price / official_price
-previous_ratio = previous_price / official_price
-change_ratio = current_ratio - previous_ratio
-
-# 狀態判斷
-if change_ratio > 0.001:
-    status = "上升"  # 價格上漲
-elif change_ratio < -0.001:
-    status = "下降"  # 價格下跌
-else:
-    status = "價平"  # 價格持平
-```
-
-這個公式的優點是標準化了不同價位產品的價格變動，使得比較更有意義。
-
-### 4. 前端狀態管理
+### 3. 前端狀態管理
 - **不使用 Redux/Zustand**
   - 原因：應用相對簡單，使用 React hooks 即可
   - 所有狀態都是本地狀態（useState）
   - 資料透過 API 調用獲取，不需要全局狀態
 
-### 5. API 設計
+### 4. API 設計
 - **RESTful 風格**
   - GET 用於查詢
   - POST 用於新增和觸發操作
   - 清晰的路徑結構：/api/{resource}/{action}
 
-### 6. Docker 部署
+### 5. Docker 部署
 - **多容器架構**
   - db: PostgreSQL 資料庫
   - redis: 快取和速率限制
@@ -243,16 +216,13 @@ curl -X POST http://localhost:8000/api/products \
 
 ### 手動觸發價格爬取
 ```bash
-curl -X POST http://localhost:8000/api/prices/scrape/schedule
+curl -X POST http://localhost:8000/api/prices/scrape
 ```
 
 ### 調整爬蟲選擇器
 1. 檢查目標網站的 HTML 結構
 2. 更新對應爬蟲檔案中的 CSS 選擇器
 3. 測試爬蟲是否正常運作
-
-### 修改價格變動公式
-編輯 `backend/app/services/price_service.py` 中的 `calculate_price_change()` 函數。
 
 ### 新增零售商
 1. 在 `backend/app/scrapers/` 建立新的爬蟲類別
@@ -277,20 +247,14 @@ curl -X POST http://localhost:8000/api/prices/scrape/schedule
 ### 建議改進
 1. **監控和告警**
    - 新增爬蟲失敗告警
-   - 價格異常變動通知
 
-2. **資料分析**
-   - 價格趨勢預測
-   - 最佳購買時機建議
-   - 跨類別價格比較分析
-
-3. **使用者功能**
+2. **使用者功能**
    - 價格追蹤和提醒（LINE Bot 整合）
    - 收藏功能
    - 歷史價格圖表
    - 產品篩選器（依類別、價格範圍）
 
-4. **效能優化**
+3. **效能優化**
    - Redis 快取優化
    - 資料庫查詢優化（特別是跨 45 個產品的查詢）
    - 前端資料分頁和虛擬滾動

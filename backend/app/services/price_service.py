@@ -1,80 +1,183 @@
 from typing import List, Dict, Optional, Tuple
 from datetime import date, datetime, timedelta
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, and_
 from loguru import logger
 
 from ..models import Product, Retailer, Price
-from ..schemas import PriceChange, ProductPriceComparison, RetailerPrice
+from ..schemas import ProductPriceComparison, RetailerPrice, PriceChange
 from ..scrapers.momo import MOMOScraper
 from ..scrapers.pchome import PChomeScraper
 from ..scrapers.coupang import CoupangScraper
 from ..scrapers.sogi import SOGIScraper
-from ..utils.helpers import validate_price
+from ..utils.helpers import validate_price, is_dealer_listing
 
 
 class PriceService:
     """Service for price comparison and analysis"""
 
-    @staticmethod
-    def calculate_price_change(
-        current_price: int,
-        previous_price: Optional[int],
-        official_price: int
-    ) -> Tuple[Optional[float], str]:
+    def get_price_changes(self, db: Session, target_date: date) -> List[PriceChange]:
         """
-        Calculate price change ratio and status.
-
-        Formula: (現價/官方售價) - (前一天價格/官方售價)
-
-        Returns:
-            (change_ratio, status)
-            status: '上升' (increase), '下降' (decrease), '價平' (no change)
+        Compare prices between target_date and the previous day.
         """
-        if not previous_price or official_price == 0:
-            return None, "價平"
+        previous_date = target_date - timedelta(days=1)
 
-        current_ratio = current_price / official_price
-        previous_ratio = previous_price / official_price
-        change_ratio = current_ratio - previous_ratio
+        def get_prices_on_date(on_date: date) -> Dict[Tuple[int, int], Price]:
+            start_datetime = datetime.combine(on_date, datetime.min.time())
+            end_datetime = datetime.combine(on_date, datetime.max.time())
 
-        if change_ratio > 0.001:  # Small threshold to avoid floating point issues
-            status = "上升"  # Green
-        elif change_ratio < -0.001:
-            status = "下降"  # Red
-        else:
-            status = "價平"  # Neutral
+            latest_prices_subquery = db.query(
+                Price.product_id,
+                Price.retailer_id,
+                func.max(Price.scraped_at).label('max_scraped_at')
+            ).filter(
+                Price.scraped_at.between(start_datetime, end_datetime)
+            ).group_by(Price.product_id, Price.retailer_id).subquery()
 
-        return change_ratio, status
+            prices = db.query(Price).join(
+                latest_prices_subquery,
+                and_(
+                    Price.product_id == latest_prices_subquery.c.product_id,
+                    Price.retailer_id == latest_prices_subquery.c.retailer_id,
+                    Price.scraped_at == latest_prices_subquery.c.max_scraped_at
+                )
+            ).options(
+                joinedload(Price.product),
+                joinedload(Price.retailer)
+            ).all()
+
+            return {(p.product_id, p.retailer_id): p for p in prices}
+
+        today_prices = get_prices_on_date(target_date)
+        yesterday_prices = get_prices_on_date(previous_date)
+
+        all_keys = set(today_prices.keys()) | set(yesterday_prices.keys())
+        changes = []
+
+        for product_id, retailer_id in all_keys:
+            today_price = today_prices.get((product_id, retailer_id))
+            yesterday_price = yesterday_prices.get((product_id, retailer_id))
+
+            p, r = None, None
+            if today_price:
+                p, r = today_price.product, today_price.retailer
+            elif yesterday_price:
+                p, r = yesterday_price.product, yesterday_price.retailer
+            
+            if not p or not r:
+                continue
+
+            change = PriceChange(
+                product_id=p.id,
+                product_model=f"{p.model} ({p.capacity})",
+                retailer_id=r.id,
+                retailer_name=r.name,
+                previous_price=yesterday_price.price if yesterday_price else None,
+                current_price=today_price.price if today_price else None,
+                price_change=None,
+                status=""
+            )
+
+            if today_price and yesterday_price:
+                if today_price.price != yesterday_price.price:
+                    change.price_change = today_price.price - yesterday_price.price
+                    change.status = "上升" if change.price_change > 0 else "下降"
+                else:
+                    change.status = "價平"
+            elif today_price:
+                change.status = "新上架"
+            else:
+                change.status = "已下架"
+
+            changes.append(change)
+
+        return changes
+
+    def find_lowest_prices(self, db: Session, model: Optional[str] = None) -> List[Dict]:
+        """Find the lowest price for each product."""
+        
+        latest_prices_subquery = db.query(
+            Price.product_id,
+            Price.retailer_id,
+            func.max(Price.scraped_at).label("max_scraped_at")
+        ).group_by(Price.product_id, Price.retailer_id).subquery()
+
+        query = db.query(
+            Product.id.label("product_id"),
+            Product.model,
+            Product.capacity,
+            Product.official_price,
+            Retailer.name.label("retailer_name"),
+            Price.price,
+            Price.product_url
+        ).join(
+            latest_prices_subquery,
+            and_(
+                Price.product_id == latest_prices_subquery.c.product_id,
+                Price.retailer_id == latest_prices_subquery.c.retailer_id,
+                Price.scraped_at == latest_prices_subquery.c.max_scraped_at
+            )
+        ).join(Product, Price.product_id == Product.id).join(Retailer, Price.retailer_id == Retailer.id)
+        
+        if model:
+            query = query.filter(Product.model.ilike(f"%{model}%"))
+
+        all_prices = query.all()
+
+        lowest_prices = {}
+        for p in all_prices:
+            key = (p.product_id, p.model, p.capacity)
+            if key not in lowest_prices or p.price < lowest_prices[key]['price']:
+                lowest_prices[key] = {
+                    "product_id": p.product_id,
+                    "model": p.model,
+                    "capacity": p.capacity,
+                    "official_price": p.official_price,
+                    "retailer_name": p.retailer_name,
+                    "price": p.price,
+                    "product_url": p.product_url,
+                    "savings": p.official_price - p.price if p.price and p.official_price else 0,
+                    "discount_percentage": (1 - p.price / p.official_price) * 100 if p.price and p.official_price else 0,
+                }
+        
+        return list(lowest_prices.values())
 
     @staticmethod
     def get_latest_prices(db: Session) -> List[ProductPriceComparison]:
-        """Get latest prices for all products across all retailers"""
-        products = db.query(Product).all()
-        results = []
+        """Get latest prices for all products across all retailers, optimized version."""
+        from sqlalchemy.orm import joinedload
 
-        for product in products:
-            # Get latest price for each retailer
-            latest_prices = (
-                db.query(Price)
-                .filter(Price.product_id == product.id)
-                .order_by(Price.scraped_at.desc())
-                .all()
+        # 1. Find the latest scraped_at timestamp for each (product, retailer) pair
+        latest_scrape_subquery = db.query(
+            Price.product_id,
+            Price.retailer_id,
+            func.max(Price.scraped_at).label('max_scraped_at')
+        ).group_by(
+            Price.product_id,
+            Price.retailer_id
+        ).subquery()
+
+        # 2. Join to get the full price records for these latest timestamps
+        latest_prices_query = db.query(Price).join(
+            latest_scrape_subquery,
+            and_(
+                Price.product_id == latest_scrape_subquery.c.product_id,
+                Price.retailer_id == latest_scrape_subquery.c.retailer_id,
+                Price.scraped_at == latest_scrape_subquery.c.max_scraped_at
             )
+        ).options(
+            joinedload(Price.retailer),
+            joinedload(Price.product)
+        ).all()
 
-            # Group by retailer and get most recent
-            retailer_prices_dict = {}
-            for price in latest_prices:
-                if price.retailer_id not in retailer_prices_dict:
-                    retailer_prices_dict[price.retailer_id] = price
+        # 3. Group prices by product
+        product_prices_map: Dict[int, List[RetailerPrice]] = {}
+        for price in latest_prices_query:
+            if price.product_id not in product_prices_map:
+                product_prices_map[price.product_id] = []
 
-            # Convert to RetailerPrice schema
-            retailer_prices = []
-            lowest_price = None
-            lowest_retailer = None
-
-            for price in retailer_prices_dict.values():
-                retailer_price = RetailerPrice(
+            product_prices_map[price.product_id].append(
+                RetailerPrice(
                     retailer_name=price.retailer.name,
                     price=price.price,
                     stock_status=price.stock_status,
@@ -82,14 +185,24 @@ class PriceService:
                     has_coupon=price.has_coupon,
                     cashback_note=price.cashback_note,
                     includes_accessories=price.includes_accessories,
-                    scraped_at=price.scraped_at
+                    scraped_at=price.scraped_at,
                 )
-                retailer_prices.append(retailer_price)
+            )
 
-                # Track lowest price
-                if price.price and (lowest_price is None or price.price < lowest_price):
-                    lowest_price = price.price
-                    lowest_retailer = price.retailer.name
+        # 4. Build the final response
+        all_products = db.query(Product).all()
+        results = []
+        for product in all_products:
+            retailer_prices = product_prices_map.get(product.id, [])
+            lowest_price = None
+            lowest_retailer = None
+
+            if retailer_prices:
+                valid_prices = [p for p in retailer_prices if p.price is not None]
+                if valid_prices:
+                    min_price_obj = min(valid_prices, key=lambda x: x.price)
+                    lowest_price = min_price_obj.price
+                    lowest_retailer = min_price_obj.retailer_name
 
             results.append(ProductPriceComparison(
                 product=product,
@@ -97,110 +210,6 @@ class PriceService:
                 lowest_price=lowest_price,
                 lowest_retailer=lowest_retailer
             ))
-
-        return results
-
-    @staticmethod
-    def get_price_changes(db: Session, target_date: date) -> List[PriceChange]:
-        """
-        Get price changes for a specific date compared to previous day.
-        """
-        products = db.query(Product).all()
-        changes = []
-
-        previous_date = target_date - timedelta(days=1)
-
-        for product in products:
-            # Get prices for target date
-            current_prices = (
-                db.query(Price)
-                .filter(
-                    and_(
-                        Price.product_id == product.id,
-                        func.date(Price.scraped_at) == target_date
-                    )
-                )
-                .all()
-            )
-
-            # Get prices for previous date
-            previous_prices = (
-                db.query(Price)
-                .filter(
-                    and_(
-                        Price.product_id == product.id,
-                        func.date(Price.scraped_at) == previous_date
-                    )
-                )
-                .all()
-            )
-
-            # Create dictionary for easy lookup
-            prev_price_dict = {p.retailer_id: p.price for p in previous_prices}
-
-            # Calculate changes
-            for current_price in current_prices:
-                prev_price = prev_price_dict.get(current_price.retailer_id)
-
-                change_ratio, status = PriceService.calculate_price_change(
-                    current_price.price,
-                    prev_price,
-                    product.official_price
-                )
-
-                price_change_value = None
-                if prev_price:
-                    price_change_value = current_price.price - prev_price
-
-                changes.append(PriceChange(
-                    product=product,
-                    retailer_name=current_price.retailer.name,
-                    current_price=current_price.price,
-                    previous_price=prev_price,
-                    price_change=price_change_value,
-                    price_change_ratio=change_ratio,
-                    status=status,
-                    official_price=product.official_price
-                ))
-
-        return changes
-
-    @staticmethod
-    def find_lowest_prices(db: Session, model: Optional[str] = None) -> List[Dict]:
-        """Find lowest price for each product (optionally filtered by model)"""
-        query = db.query(Product)
-        if model:
-            query = query.filter(Product.model == model)
-
-        products = query.all()
-        results = []
-
-        for product in products:
-            # Get latest prices for this product
-            latest_prices = (
-                db.query(Price)
-                .filter(Price.product_id == product.id)
-                .order_by(Price.scraped_at.desc())
-                .limit(10)  # Get recent prices from all retailers
-                .all()
-            )
-
-            if not latest_prices:
-                continue
-
-            # Find lowest price
-            lowest = min(latest_prices, key=lambda p: p.price if p.price else float('inf'))
-
-            results.append({
-                "product": product,
-                "lowest_price": lowest.price,
-                "retailer": lowest.retailer.name,
-                "stock_status": lowest.stock_status,
-                "product_url": lowest.product_url,
-                "savings": product.official_price - lowest.price if lowest.price else 0,
-                "discount_percentage": ((product.official_price - lowest.price) / product.official_price * 100)
-                    if lowest.price else 0
-            })
 
         return results
 
@@ -263,11 +272,16 @@ class ScraperService:
                     # Initialize browser for scraper
                     await scraper.init_browser()
 
-                    # Scrape product
-                    result = await scraper.scrape_product(product.model, product.capacity)
+                    # Scrape product (with automatic alias fallback)
+                    result = await scraper.scrape_product_with_aliases(product.model, product.capacity)
 
                     # Save to database if price was found
                     if result.get("price"):
+                        # Check for dealer listing (經銷放盤)
+                        if is_dealer_listing(result["price"], product.official_price):
+                            logger.warning(f"Skipping dealer listing for {product.model} from {retailer.name}: {result['price']}")
+                            continue
+
                         # Validate price
                         if validate_price(result["price"], product.official_price):
                             price_record = Price(

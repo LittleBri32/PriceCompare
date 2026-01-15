@@ -17,95 +17,74 @@ export default function PriceTable({ data }: PriceTableProps) {
     );
   }
 
-  // Group products by model
   const groupedData = groupProductsByModel(data);
   const models = Object.keys(groupedData);
-
-  // Get all retailers (assuming all products have same retailers)
   const retailers = ['MOMO', 'PChome', 'Coupang', 'SOGI'];
 
-  // Get all capacities for each model
-  const capacitiesByModel = models.reduce((acc, model) => {
-    acc[model] = Array.from(
-      new Set(groupedData[model].map(item => item.product.capacity))
-    ).sort();
-    return acc;
-  }, {} as Record<string, string[]>);
+  const parseCapacity = (capacity: string): number => {
+    const value = parseInt(capacity.replace(/[^0-9]/g, ''));
+    if (capacity.toUpperCase().includes('TB')) {
+      return value * 1024;
+    }
+    return value;
+  };
 
   return (
     <div className="overflow-x-auto shadow-lg rounded-lg">
-      <table className="price-table">
+      <table className="price-table w-full">
         <thead>
           <tr>
-            <th className="min-w-[120px]">日期/零售商</th>
-            {models.map(model => (
-              <th
-                key={model}
-                colSpan={capacitiesByModel[model].length}
-                className="text-center border-l-2 border-gray-600"
-              >
-                {model}
-              </th>
+            <th className="min-w-[150px] text-left">型號</th>
+            <th className="min-w-[100px] text-left">容量</th>
+            <th className="min-w-[120px] text-right">官方售價</th>
+            {retailers.map(retailer => (
+              <th key={retailer} className="min-w-[150px] text-center">{retailer}</th>
             ))}
-          </tr>
-          <tr>
-            <th>容量</th>
-            {models.map(model =>
-              capacitiesByModel[model].map(capacity => (
-                <th
-                  key={`${model}-${capacity}`}
-                  className="text-center min-w-[150px]"
-                >
-                  {capacity}
-                </th>
-              ))
-            )}
-          </tr>
-          <tr>
-            <th>官方售價</th>
-            {models.map(model =>
-              capacitiesByModel[model].map(capacity => {
-                const product = groupedData[model].find(
-                  item => item.product.capacity === capacity
-                );
-                return (
-                  <th key={`${model}-${capacity}-official`} className="text-center">
-                    {product ? formatPrice(product.product.official_price) : '-'}
-                  </th>
-                );
-              })
-            )}
           </tr>
         </thead>
         <tbody>
-          {retailers.map(retailer => (
-            <tr key={retailer}>
-              <td className="font-semibold bg-gray-100">{retailer}</td>
-              {models.map(model =>
-                capacitiesByModel[model].map(capacity => {
-                  const product = groupedData[model].find(
-                    item => item.product.capacity === capacity
-                  );
-                  const price = product?.prices.find(
-                    p => p.retailer_name === retailer
-                  );
-                  const isLowest =
-                    price?.price === product?.lowest_price &&
-                    price?.retailer_name === product?.lowest_retailer;
+          {models.map(model => {
+            const capacities = Array.from(new Set(groupedData[model].map(item => item.product.capacity)))
+              .sort((a, b) => parseCapacity(a) - parseCapacity(b));
+            const modelRowSpan = capacities.length;
 
-                  return (
-                    <PriceCell
-                      key={`${model}-${capacity}-${retailer}`}
-                      price={price}
-                      isLowest={isLowest}
-                    />
-                  );
-                })
-              )}
-            </tr>
-          ))}
+            return capacities.map((capacity, capacityIndex) => {
+              const productComparison = groupedData[model].find(item => item.product.capacity === capacity);
+
+              if (!productComparison) {
+                return null;
+              }
+
+              const { product, lowest_price } = productComparison;
+
+              return (
+                <tr key={`${model}-${capacity}`}>
+                  {capacityIndex === 0 && (
+                    <td rowSpan={modelRowSpan} className="font-semibold align-middle bg-gray-50">
+                      {model}
+                    </td>
+                  )}
+                  <td className="font-medium text-gray-700">{capacity}</td>
+                  <td className="text-right text-gray-600">{formatPrice(product.official_price)}</td>
+                  {retailers.map(retailer => {
+                    const priceInfo = productComparison.prices.find(p => p.retailer_name === retailer);
+                    const isLowest = priceInfo?.price != null && priceInfo.price === lowest_price;
+
+                    return (
+                        <PriceCell
+                            key={`${model}-${capacity}-${retailer}`}
+                            price={priceInfo}
+                            isLowest={isLowest}
+                        />
+                    );
+                  })}
+                </tr>
+              );
+            });
+          })}
         </tbody>
       </table>
     </div>
   );
 }
+

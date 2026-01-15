@@ -51,25 +51,6 @@ export interface ProductPriceComparison {
   lowest_retailer?: string;
 }
 
-// Price Change
-export interface PriceChange {
-  product: Product;
-  retailer_name: string;
-  current_price: number;
-  previous_price?: number;
-  price_change?: number;
-  price_change_ratio?: number;
-  status: '價平' | '上升' | '下降';
-  official_price: number;
-}
-
-// Price Change Report
-export interface PriceChangeReport {
-  date: string;
-  previous_date?: string;
-  changes: PriceChange[];
-}
-
 // API Response
 export interface APIResponse<T = any> {
   success: boolean;
@@ -87,22 +68,11 @@ export interface ScrapeResult {
   errors: string[];
 }
 
-// Report Summary
-export interface ReportSummary {
+// Summary Types
+export interface Summary {
   total_products: number;
   total_retailers: number;
-  latest_scrape?: string;
+  latest_scrape: string;
   average_discount_percentage: number;
   products_with_prices: number;
-}
-
-// Best Price
-export interface BestPrice {
-  product: Product;
-  lowest_price: number;
-  retailer: string;
-  stock_status?: string;
-  product_url?: string;
-  savings: number;
-  discount_percentage: number;
 }

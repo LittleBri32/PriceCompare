@@ -1,4 +1,6 @@
-from typing import Dict
+import json
+import asyncio
+from typing import Dict, Optional
 from bs4 import BeautifulSoup
 from loguru import logger
 from .base import BaseScraper
@@ -8,123 +10,153 @@ from ..utils.helpers import (
     is_refurbished_product
 )
 
-
 class PChomeScraper(BaseScraper):
-    """Scraper for PChome shopping site"""
+    """Scraper for PChome shopping site using Internal API"""
 
     def __init__(self):
         super().__init__("PChome")
         self.base_url = "https://24h.pchome.com.tw"
-        self.search_base = "https://24h.pchome.com.tw/search/v4/web"
+        # --- 修改點 1: 改用 API URL ---
+        # 參考文章中的 API 端點，這能直接取得 JSON 資料
+        self.search_api = "https://ecshweb.pchome.com.tw/search/v3.3/all/results"
 
     def build_search_url(self, model: str, capacity: str) -> str:
         """
-        Build PChome search URL.
-
-        Important: PChome requires "256G" format, not "256GB"
+        Build PChome API search URL.
         """
         from urllib.parse import quote
-
-        # Convert capacity format for PChome (256GB -> 256G)
+        # PChome 習慣使用 256G 而非 256GB
         converted_capacity = convert_capacity_format(capacity, "PChome")
-
         search_query = f"{model} {converted_capacity}"
         encoded_query = quote(search_query)
-        return f"{self.search_base}?q={encoded_query}"
+        
+        # 參數說明 (參考文章):
+        # q: 關鍵字
+        # page: 頁數
+        # sort: sale/dc (有貨優先)
+        return f"{self.search_api}?q={encoded_query}&page=1&sort=sale/dc"
 
     async def scrape_product(self, model: str, capacity: str) -> Dict:
         """
-        Scrape PChome for product information.
-
-        PChome rules:
-        - 看是否可下拉選購來判斷庫存
-        - 排除福利品
+        Scrape PChome for product information using API.
         """
         try:
             search_url = self.build_search_url(model, capacity)
-            html_content = await self.fetch_page(search_url)
+            logger.info(f"Searching PChome API: {search_url}")
 
-            soup = BeautifulSoup(html_content, 'lxml')
+            # --- 修改點 2: 抓取 API 資料 ---
+            # 因為是 API，回傳的是純文字 (JSON)，不需要等待特定的 HTML 元素
+            # wait_for="body" 確保請求完成即可
+            response_text = await self.fetch_page(search_url, wait_for="body", timeout=30000)
+            
+            # 有些瀏覽器直接打開 JSON 會加上 <pre> 標籤，這裡做個簡單清理
+            if "<pre" in response_text:
+                soup = BeautifulSoup(response_text, 'lxml')
+                response_text = soup.get_text()
 
-            # Find product listings
-            # Note: These selectors need to be updated based on actual PChome HTML structure
-            product_items = soup.select('.prod_list .item, .c-prodInfo')
-
-            if not product_items:
-                logger.warning(f"No products found for {model} {capacity} on PChome")
+            # --- 修改點 3: 解析 JSON ---
+            try:
+                data = json.loads(response_text)
+            except json.JSONDecodeError:
+                logger.error("Failed to parse PChome API response as JSON")
                 return self._create_empty_result()
 
-            # 尋找第一個非福利品的產品
-            first_product = None
-            for item in product_items[:5]:
-                # 檢查標題
-                title_elem = item.select_one('.name, .prod_name, h5')
-                if not title_elem:
-                    continue
+            # 檢查是否有商品 (totalRows > 0 且 prods 不為空)
+            if data.get('totalRows', 0) == 0 or not data.get('prods'):
+                logger.warning(f"No products found for {model} {capacity} on PChome API")
+                return self._create_empty_result(status="缺貨")
 
-                title_text = title_elem.get_text(strip=True)
+            products = data.get('prods', [])
+            
+            target_product = None
+            final_price = None
+            final_url = None
 
+            # --- 修改點 4: 遍歷 JSON 資料 ---
+            # API 回傳的欄位參考文章: Id, name, price, describe
+            for item in products[:10]:
+                title_text = item.get('name', '')
+                
                 # 排除福利品
                 if is_refurbished_product(title_text):
-                    logger.info(f"Skipping refurbished product: {title_text}")
+                    continue
+                
+                # 確保型號匹配
+                if model.lower() not in title_text.lower():
                     continue
 
-                # 找到符合的產品
-                first_product = item
+                # 取得價格
+                price = item.get('price')
+                
+                # 價格過濾
+                if price and price > 100000:
+                    continue
+                
+                # 找到目標
+                target_product = item
+                final_price = price
+                
+                # 組合商品網址: https://24h.pchome.com.tw/prod/{Id}
+                prod_id = item.get('Id')
+                if prod_id:
+                    final_url = f"https://24h.pchome.com.tw/prod/{prod_id}"
+                
                 break
 
-            # 如果都是福利品，就返回空結果
-            if not first_product:
-                logger.warning(f"All products are refurbished for {model} {capacity} on PChome")
-                return self._create_empty_result()
+            if not target_product:
+                return self._create_empty_result(status="缺貨")
 
-            # Extract price
-            price_elem = first_product.select_one('.price, .value')
-            price_str = price_elem.get_text(strip=True) if price_elem else None
-            price = self.parse_price(price_str)
+            # --- 修改點 5: 確認庫存 ---
+            # API 中的 'ButtonType' 或 'qty' 可以判斷庫存，但搜尋 API 可能沒有即時庫存
+            # 文章提到可以使用 button API 確認，但為了簡化，我們先假設搜尋結果有顯示就是有貨
+            # 或者檢查 API 回傳的 qty (如果有的話)
+            stock_status = "現貨"
+            
+            # 如果 API 裡的 qty 為 0，則標記缺貨
+            if target_product.get('qty', 0) <= 0:
+                 # 有些 API 結構 qty 代表庫存數，有些是 button type
+                 stock_status = "缺貨" 
 
-            # Extract product URL
-            link_elem = first_product.select_one('a')
-            product_url = link_elem.get('href') if link_elem else None
-            if product_url and not product_url.startswith('http'):
-                product_url = self.base_url + product_url
-
-            # Get product details page
-            product_html = ""
-            if product_url:
+            # 為了保險起見，我們還是進內頁確認一次，順便偵測配件
+            # 這一步如果不做，速度會極快，但可能會買到缺貨商品
+            includes_accessories = False
+            if final_url:
                 try:
-                    product_html = await self.fetch_page(product_url)
+                    # 快速抓取內頁 HTML 偵測配件與按鈕
+                    detail_html = await self.fetch_page(final_url, wait_for="body")
+                    includes_accessories = detect_accessories(detail_html)
+                    
+                    # 再次確認內頁按鈕狀態
+                    detail_soup = BeautifulSoup(detail_html, 'lxml')
+                    buttons = detail_soup.select('button, .o-btn, li.add_cart')
+                    for btn in buttons:
+                        btn_text = btn.get_text(strip=True)
+                        if "貨到通知" in btn_text or "售完" in btn_text:
+                            stock_status = "缺貨"
+                            break
                 except Exception as e:
-                    logger.error(f"Error fetching product page: {e}")
-
-            # Detect stock status (特別注意現貨/預購)
-            full_text = html_content + product_html
-            stock_status = self.detect_stock_status(full_text)
-
-            # Detect accessories
-            includes_accessories = detect_accessories(full_text)
+                    logger.warning(f"Failed to fetch detail page, assuming in stock: {e}")
 
             result = {
-                "price": price,
+                "price": final_price,
                 "stock_status": stock_status,
-                "product_url": product_url,
-                "has_coupon": False,  # PChome doesn't have coupon system like MOMO
+                "product_url": final_url,
+                "has_coupon": False,
                 "cashback_note": None,
                 "includes_accessories": includes_accessories
             }
 
-            logger.info(f"PChome scraping result for {model} {capacity}: {result}")
+            logger.info(f"PChome result: {result}")
             return result
 
         except Exception as e:
-            logger.error(f"Error scraping PChome for {model} {capacity}: {e}")
+            logger.error(f"Error scraping PChome: {e}")
             return self._create_empty_result()
 
-    def _create_empty_result(self) -> Dict:
-        """Create empty result for failed scraping"""
+    def _create_empty_result(self, status="缺貨") -> Dict:
         return {
             "price": None,
-            "stock_status": "缺貨",
+            "stock_status": status,
             "product_url": None,
             "has_coupon": False,
             "cashback_note": None,

@@ -34,14 +34,6 @@ export default function RootLayout({
                         價格總覽
                       </Link>
                     </li>
-                    <li>
-                      <Link
-                        href="/reports"
-                        className="hover:text-blue-400 transition-colors"
-                      >
-                        價格變動報告
-                      </Link>
-                    </li>
                   </ul>
                 </nav>
               </div>

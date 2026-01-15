@@ -1,11 +1,11 @@
 from abc import ABC, abstractmethod
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 import time
 import asyncio
 from playwright.async_api import async_playwright, Browser, Page
 from loguru import logger
 from ..config import get_settings
-from ..utils.helpers import parse_price, detect_stock_status
+from ..utils.helpers import parse_price, detect_stock_status, get_product_search_terms
 
 settings = get_settings()
 
@@ -45,13 +45,14 @@ class BaseScraper(ABC):
             await self.browser.close()
             logger.info(f"Browser closed for {self.retailer_name}")
 
-    async def fetch_page(self, url: str, wait_for: Optional[str] = None) -> str:
+    async def fetch_page(self, url: str, wait_for: Optional[str] = None, timeout: int = 30000) -> str:
         """
         Fetch page content using Playwright.
 
         Args:
             url: URL to fetch
             wait_for: CSS selector to wait for before returning content
+            timeout: Timeout in milliseconds (default: 30000)
 
         Returns:
             Page HTML content
@@ -61,11 +62,11 @@ class BaseScraper(ABC):
                 await self.init_browser()
 
             logger.info(f"Fetching {url}")
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            await self.page.goto(url, wait_until="domcontentloaded", timeout=timeout)
 
             # Wait for specific element if provided
             if wait_for:
-                await self.page.wait_for_selector(wait_for, timeout=10000)
+                await self.page.wait_for_selector(wait_for, timeout=timeout)
 
             # Add small delay to ensure dynamic content loads
             await asyncio.sleep(1)
@@ -125,3 +126,71 @@ class BaseScraper(ABC):
     def detect_stock_status(self, html_text: str) -> str:
         """Detect stock status from HTML"""
         return detect_stock_status(html_text)
+
+    def get_search_terms(self, model: str) -> List[str]:
+        """
+        Get all possible search terms for a product model, including aliases.
+
+        Args:
+            model: Product model name
+
+        Returns:
+            List of search terms to try
+        """
+        return get_product_search_terms(model)
+
+    async def scrape_product_with_aliases(self, model: str, capacity: str) -> Dict:
+        """
+        Scrape product with automatic alias fallback.
+
+        This method tries the primary model name first, then falls back to aliases
+        if no product is found.
+
+        Args:
+            model: Product model name
+            capacity: Storage capacity
+
+        Returns:
+            Scraping result dictionary
+        """
+        search_terms = self.get_search_terms(model)
+        logger.info(f"Search terms for {model}: {search_terms}")
+
+        for idx, search_term in enumerate(search_terms):
+            logger.info(f"Attempting search with term {idx + 1}/{len(search_terms)}: '{search_term}'")
+
+            try:
+                result = await self.scrape_product(search_term, capacity)
+
+                # If we found a valid price, return immediately
+                if result.get("price") is not None:
+                    logger.info(f"Successfully found product with search term: '{search_term}'")
+                    return result
+
+                # If out of stock but product exists, keep trying other terms
+                # unless this is the last term
+                if idx < len(search_terms) - 1:
+                    logger.info(f"No price found with '{search_term}', trying next alias...")
+                    continue
+                else:
+                    # Last term and still no price, return the last result
+                    logger.warning(f"No valid price found after trying all aliases for {model}")
+                    return result
+
+            except Exception as e:
+                logger.error(f"Error scraping with term '{search_term}': {e}")
+                if idx == len(search_terms) - 1:
+                    # Last term failed, re-raise
+                    raise
+                # Try next term
+                continue
+
+        # Should not reach here, but return empty result as fallback
+        return {
+            "price": None,
+            "stock_status": "缺貨",
+            "product_url": None,
+            "has_coupon": False,
+            "cashback_note": None,
+            "includes_accessories": False
+        }

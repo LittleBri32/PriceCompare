@@ -98,19 +98,22 @@ class DatePriceComparison(BaseModel):
 
 # Price Change Report Schemas
 class PriceChange(BaseModel):
-    product: Product
+    product_id: int
+    product_model: str
+    retailer_id: int
     retailer_name: str
-    current_price: int
     previous_price: Optional[int]
-    price_change: Optional[int] = None  # Difference in price
-    price_change_ratio: Optional[float] = None  # Change relative to official price
-    status: str = "價平"  # 價平, 上升, 下降
-    official_price: int
+    current_price: Optional[int]
+    price_change: Optional[int]
+    status: str  # '上升', '下降', '價平', '新上架', '已下架'
+
+    class Config:
+        from_attributes = True
 
 
 class PriceChangeReport(BaseModel):
     date: date
-    previous_date: Optional[date]
+    previous_date: date
     changes: List[PriceChange]
 
 

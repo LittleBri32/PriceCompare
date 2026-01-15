@@ -1,6 +1,16 @@
 import re
-from typing import Optional, Tuple
+from typing import Optional, Tuple, List
 from loguru import logger
+
+
+# Product aliases mapping (產品別名映射)
+PRODUCT_ALIASES = {
+    "iPad11 11吋": ["iPad11 11吋", "iPad A16", "iPad11"],
+    "iPad11 13吋": ["iPad11 13吋", "iPad A16", "iPad11"],
+    "iPad Air 7 (M3) 11吋": ["iPad Air 7", "iPad Air M3 11吋", "iPad Air 7 11吋"],
+    "iPad Air 7 (M3) 13吋": ["iPad Air 7", "iPad Air M3 13吋", "iPad Air 7 13吋"],
+    # 可以在這裡繼續添加更多別名...
+}
 
 
 def parse_price(price_str: str) -> Optional[int]:
@@ -213,3 +223,31 @@ def detect_momo_stock_indicators(html_text: str) -> Tuple[bool, bool]:
     has_register = "登記" in html_text
 
     return has_speed, has_register
+
+
+def get_product_search_terms(model: str) -> List[str]:
+    """
+    Get all possible search terms for a product, including aliases.
+
+    Args:
+        model: Product model name
+
+    Returns:
+        List of search terms to try (original model first, then aliases)
+
+    Example:
+        >>> get_product_search_terms("iPad11 11吋")
+        ["iPad11 11吋", "iPad A16", "iPad11"]
+    """
+    # Start with the original model
+    search_terms = [model]
+
+    # Check if model has aliases defined
+    if model in PRODUCT_ALIASES:
+        aliases = PRODUCT_ALIASES[model]
+        # Add aliases, avoiding duplicates
+        for alias in aliases:
+            if alias not in search_terms:
+                search_terms.append(alias)
+
+    return search_terms

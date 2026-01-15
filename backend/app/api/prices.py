@@ -14,7 +14,6 @@ from ..schemas import (
     APIResponse
 )
 from ..services.price_service import PriceService, ScraperService
-from ..services.scheduler import scheduler_service
 
 router = APIRouter()
 
@@ -135,27 +134,6 @@ async def trigger_scraping(
 
     except Exception as e:
         logger.error(f"Error triggering scraping: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error triggering scraping: {str(e)}"
-        )
-
-
-@router.post("/scrape/schedule", response_model=APIResponse)
-def trigger_scheduled_scraping():
-    """
-    Manually trigger the scheduled scraping job immediately.
-
-    This runs the same job that runs automatically on the configured schedule.
-    """
-    try:
-        scheduler_service.trigger_now()
-        return APIResponse(
-            success=True,
-            message="Scraping job triggered successfully"
-        )
-    except Exception as e:
-        logger.error(f"Error triggering scheduled scraping: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error triggering scraping: {str(e)}"

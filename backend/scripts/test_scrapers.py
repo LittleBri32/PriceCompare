@@ -50,7 +50,7 @@ async def test_scraper(scraper_class, scraper_name, model, capacity):
         return None
 
 
-async def test_all_scrapers(model="iPhone 15", capacity="256GB"):
+async def test_all_scrapers(model="iPhone 17", capacity="256GB"):
     """Test all scrapers with a specific product"""
     logger.info(f"\n{'#'*60}")
     logger.info(f"Testing all scrapers for: {model} {capacity}")
@@ -114,12 +114,35 @@ async def test_specific_scraper():
     if choice not in scrapers:
         logger.error("Invalid choice")
         return
-
-    model = input("Enter model (e.g., iPhone 15): ").strip() or "iPhone 15"
-    capacity = input("Enter capacity (e.g., 256GB): ").strip() or "256GB"
-
+        
     scraper_class, scraper_name = scrapers[choice]
-    await test_scraper(scraper_class, scraper_name, model, capacity)
+
+    products_to_test = [
+        ("iPhone 17", "256GB"),
+        ("iPhone 17 Pro", "512GB"),
+        ("iPhone 17 Pro Max", "512GB"),
+    ]
+
+    print("\nWhich product do you want to test?")
+    for i, (model, capacity) in enumerate(products_to_test):
+        print(f"  {i+1}. {model} {capacity}")
+    print("  c. Custom product")
+
+    product_choice = input(f"\nSelect a product (1-{len(products_to_test)}, or 'c' for custom) [default: 1]: ").strip() or "1"
+
+    model, capacity = None, None
+
+    if product_choice.isdigit() and 1 <= int(product_choice) <= len(products_to_test):
+        model, capacity = products_to_test[int(product_choice) - 1]
+    elif product_choice.lower() == 'c':
+        model = input("Enter model: ").strip()
+        capacity = input("Enter capacity: ").strip()
+    else:
+        logger.error("Invalid product choice")
+        return
+
+    if model and capacity:
+        await test_scraper(scraper_class, scraper_name, model, capacity)
 
 
 async def main():
@@ -136,8 +159,7 @@ async def main():
     choice = input("\nSelect option (1-3): ").strip()
 
     if choice == "1":
-        # Quick test with iPhone 15 256GB
-        await test_all_scrapers("iPhone 15", "256GB")
+        await test_all_scrapers("iPhone 17", "256GB")
     elif choice == "2":
         await test_specific_scraper()
     elif choice == "3":

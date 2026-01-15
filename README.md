@@ -1,15 +1,14 @@
 # PriceComparer
 
-一個用於追蹤和比較台灣各大零售商 Apple 產品價格的系統。自動爬取 MOMO、PChome、Coupang、SOGI 的 Apple 產品價格（iPhone、iPad、AirPods、Apple Watch），提供價格比較表和每日價格變動報告。
+一個用於追蹤和比較台灣各大零售商 Apple 產品價格的系統。手動爬取 MOMO、PChome、Coupang、SOGI 的 Apple 產品價格（iPhone、iPad、AirPods、Apple Watch），提供價格比較表。
 
 ## 系統特色
 
-- 🤖 **自動化爬取**: 每日自動爬取各大零售商的 Apple 產品價格
-- 📱 **多類別支援**: iPhone、iPad、AirPods、Apple Watch（45 個產品）
+- 🤖 **手動爬取**: 手動觸發爬取各大零售商的 Apple 產品價格
+- 📱 **多類別支援**: iPhone、iPad、AirPods、Apple Watch（42 個產品）
 - 📊 **價格比較表**: 清晰展示所有型號和容量的當前價格
-- 📈 **價格變動報告**: 每日價格變動追蹤，使用顏色標示漲跌
-- 📦 **庫存狀態**: 即時追蹤現貨、預購、缺貨狀態（僅限 iPhone）
-- 🎫 **特殊功能**（僅限 iPhone）:
+- 📦 **庫存狀態**: 即時追蹤現貨、預購、缺貨狀態
+- 🎫 **特殊功能**:
   - MOMO 優惠券檢測（右下角顯示 "速" / "登記"）
   - Coupang 酷澎幣回饋資訊
   - 配件包含檢測
@@ -36,26 +35,21 @@
 │                    FastAPI 後端                              │
 │              http://localhost:8000                          │
 │                                                              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
-│  │   Products   │  │    Prices    │  │   Reports    │      │
-│  │     API      │  │     API      │  │     API      │      │
-│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘      │
-│         │                  │                  │              │
-│  ┌──────▼──────────────────▼──────────────────▼───────┐     │
-│  │              Price Service                          │     │
-│  │        (Price Comparison Logic)                     │     │
-│  └──────┬──────────────────────────────────────────────┘     │
+│  ┌──────────────┐  ┌──────────────┐                          │
+│  │   Products   │  │    Prices    │                          │
+│  │     API      │  │     API      │                          │
+│  └──────┬───────┘  └──────┬───────┘                          │
+│         │                  │                                  │
+│  ┌──────▼──────────────────▼──────────────────┐              │
+│  │              Price Service                  │              │
+│  │        (Price Comparison Logic)             │              │
+│  └──────┬──────────────────────────────────────┘              │
 │         │                                                     │
 │  ┌──────▼──────────────────────────────────┐                │
 │  │        Scraper Service                   │                │
 │  │  ┌────────┐ ┌────────┐ ┌────────┐      │                │
 │  │  │  MOMO  │ │PChome  │ │Coupang │ ...  │                │
 │  │  └────────┘ └────────┘ └────────┘      │                │
-│  └──────────────────────────────────────────┘                │
-│                                                              │
-│  ┌──────────────────────────────────────────┐                │
-│  │        APScheduler                        │                │
-│  │    (Daily Automated Scraping)             │                │
 │  └──────────────────────────────────────────┘                │
 └────────────────┬──────────────┬──────────────────────────────┘
                  │              │
@@ -119,7 +113,7 @@
 
 3. **觸發首次爬取**
    ```bash
-   curl -X POST http://localhost:8000/api/prices/scrape/schedule
+   curl -X POST http://localhost:8000/api/prices/scrape
    ```
 
 ## 專案結構
@@ -145,7 +139,6 @@ PriceCompare/
 │   │   │   └── sogi.py      # SOGI 爬蟲
 │   │   ├── services/        # 業務邏輯服務
 │   │   │   ├── price_service.py  # 價格比較邏輯
-│   │   │   └── scheduler.py      # 排程服務
 │   │   └── utils/           # 工具函數
 │   │       └── helpers.py
 │   ├── Dockerfile
@@ -209,7 +202,6 @@ PriceCompare/
 - **PostgreSQL**: 關聯式資料庫
 - **Redis**: 快取和速率限制
 - **Playwright**: 網頁爬蟲框架
-- **APScheduler**: 排程任務管理
 
 ### 前端
 - **Next.js 14**: React 框架（使用 App Router）
@@ -322,7 +314,6 @@ class NewRetailerScraper(BaseScraper):
 ```
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/pricecompare
 REDIS_URL=redis://localhost:6379
-SCRAPING_SCHEDULE=0 2 * * *  # 每天凌晨 2 點執行
 SCRAPING_DELAY=3  # 請求間隔秒數
 LOG_LEVEL=INFO
 ```
