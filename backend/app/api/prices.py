@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import date, datetime
@@ -98,6 +99,14 @@ def compare_prices_by_date(
         )
 
     return prices
+
+
+@router.post("/scrape/schedule", include_in_schema=False)
+def trigger_scraping_schedule_redirect():
+    """
+    Redirect for legacy schedule endpoint. This is deprecated and will be removed.
+    """
+    return RedirectResponse(url="/api/prices/scrape", status_code=status.HTTP_308_PERMANENT_REDIRECT)
 
 
 @router.post("/scrape", response_model=ScrapeResult)

@@ -69,6 +69,7 @@ export async function triggerScraping(request?: {
   product_ids?: number[];
   retailer_ids?: number[];
 }): Promise<ScrapeResult> {
+  // Explicitly setting the endpoint to /api/prices/scrape
   const response = await api.post('/api/prices/scrape', request || {});
   return response.data;
 }
