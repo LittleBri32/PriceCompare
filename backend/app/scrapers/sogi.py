@@ -4,9 +4,14 @@ from loguru import logger
 from .base import BaseScraper
 from ..utils.helpers import (
     detect_accessories,
-    convert_capacity_format
+    convert_capacity_format,
+    validate_model_match,
+    validate_capacity_match,
+    is_accessory_product,
+    is_refurbished_product
 )
 from urllib.parse import quote
+from playwright.async_api import async_playwright
 import re
 
 class SOGIScraper(BaseScraper):
@@ -19,6 +24,28 @@ class SOGIScraper(BaseScraper):
         super().__init__("SOGI")
         self.base_url = "https://www.sogi.com.tw"
 
+    async def init_browser(self):
+        """Override to bypass SOGI's anti-bot 403 detection."""
+        try:
+            playwright = await async_playwright().start()
+            self.browser = await playwright.chromium.launch(
+                headless=True,
+                args=['--disable-blink-features=AutomationControlled']
+            )
+            context = await self.browser.new_context(
+                user_agent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                extra_http_headers={
+                    'Accept-Language': 'zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+                }
+            )
+            await context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+            self.page = await context.new_page()
+            logger.info(f"Browser initialized for {self.retailer_name} (stealth mode)")
+        except Exception as e:
+            logger.error(f"Failed to initialize browser for {self.retailer_name}: {e}")
+            raise
+
     def build_search_url(self, model: str, capacity: str) -> str:
         """Build SOGI search URL."""
         converted_capacity = convert_capacity_format(capacity, "SOGI")
@@ -28,26 +55,20 @@ class SOGIScraper(BaseScraper):
 
     def _get_brand_url(self, model: str) -> str:
         """
-        根據 HackMD 建議：雖然文件提到從入口頁提取品牌，
-        但為了單一商品查詢效率，此處維持既有的品牌路徑映射，這符合「品牌清單」的邏輯。
+        根據 SOGI 實際 URL 格式：/brands/{BrandName}/{NumericID}
+        例如 Apple 品牌頁為 https://www.sogi.com.tw/brands/Apple/116
         """
         model_lower = model.lower()
-        # 常見品牌映射
         brands = {
-            "iphone": "apple", "ipad": "apple",
-            "samsung": "samsung", "galaxy": "samsung",
-            "pixel": "google", "google": "google",
-            "sony": "sony", "xperia": "sony",
-            "oppo": "oppo", "vivo": "vivo",
-            "xiaomi": "xiaomi", "redmi": "xiaomi",
-            "asus": "asus", "rog": "asus",
-            "realme": "realme", "motorola": "motorola",
-            "nothing": "nothing"
+            "iphone": ("Apple", "116"), "ipad": ("Apple", "116"), 
         }
-        
-        for key, brand in brands.items():
+
+        for key, (brand_name, brand_id) in brands.items():
             if key in model_lower:
-                return f"{self.base_url}/brands/{brand}"
+                if brand_id:
+                    return f"{self.base_url}/brands/{brand_name}/{brand_id}"
+                else:
+                    return f"{self.base_url}/brands/{brand_name}"
         return f"{self.base_url}/brands"
 
     async def scrape_product(self, model: str, capacity: str) -> Dict:
@@ -63,46 +84,44 @@ class SOGIScraper(BaseScraper):
             if not html_content:
                 return self._create_empty_result()
 
+            # 等待 JS 動態渲染完成（SOGI 為 SPA，domcontentloaded 不夠）
+            await self.page.wait_for_load_state('networkidle', timeout=15000)
+            html_content = await self.page.content()
+
             soup = BeautifulSoup(html_content, 'lxml')
             
-            # [HackMD 修正點 1] 資料來源：商品清單提取
-            # 文件指出商品列表位於 <div class="mix-item">，而非 div.card
             product_items = soup.select('div.mix-item')
             
             sogi_product_url = None
-            model_keywords = model.lower().split()
-            
+
             # 2. 在列表頁尋找正確型號
             for item in product_items:
-                # 提取名稱，通常在 h3 或 .text-truncate 區塊
-                title_elem = item.select_one('div.product-name, h3') # 兼容不同版型
-                if not title_elem:
+                # 產品名稱在 <a event-element-target="..."> 屬性中
+                link_elem = item.select_one('a[event-element-target]')
+                if not link_elem:
                     continue
-                
-                title_text = title_elem.get_text(strip=True)
-                title_lower = title_text.lower()
-                
-                # 關鍵字比對
-                if all(part in title_lower for part in model_keywords):
-                    # 排除不正確的後綴 (Pro/Max/Plus/Ultra/Mini)
-                    suffixes = ["pro", "max", "plus", "ultra", "mini", "fe"]
-                    current_suffixes = [s for s in suffixes if s in title_lower]
-                    target_suffixes = [s for s in suffixes if s in model.lower()]
-                    
-                    if set(current_suffixes) != set(target_suffixes):
-                        continue
 
-                    # [HackMD 修正點 2] 篩選條件
-                    # 提取連結，並優先檢查是否為手機類 (href 包含 cellphone 或 products)
-                    link_elem = item.select_one('a')
-                    if link_elem:
-                        href = link_elem.get('href', '')
-                        
-                        # 雖然文件提到 href 包含 "cellphone"，但部分 SOGI 連結結構為 /products/
-                        # 這裡做寬鬆檢查，確保有連結即可
-                        if href:
-                            sogi_product_url = self.base_url + href if not href.startswith('http') else href
-                            break
+                title_text = link_elem.get('event-element-target', '').strip()
+                if not title_text:
+                    continue
+
+                if not validate_model_match(title_text, model):
+                    logger.debug(f"SOGI: Model mismatch - title '{title_text}' vs model '{model}'")
+                    continue
+
+                # 排除配件
+                if is_accessory_product(title_text, model):
+                    logger.debug(f"SOGI: Accessory detected - '{title_text}'")
+                    continue
+
+                # 排除福利品
+                if is_refurbished_product(title_text):
+                    continue
+
+                href = link_elem.get('href', '')
+                if href:
+                    sogi_product_url = self.base_url + href if not href.startswith('http') else href
+                    break
 
             if not sogi_product_url:
                 logger.warning(f"No SOGI product link found for {model} in mix-item list")
