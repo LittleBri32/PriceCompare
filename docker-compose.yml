@@ -102,8 +102,7 @@ services:
     image: 7411bu/pricecompare-frontend:1.0
     container_name: pricecompare_frontend
     environment:
-      # Point to Go Backend
-      NEXT_PUBLIC_API_URL: http://localhost:8080
+      # Removed NEXT_PUBLIC_API_URL to support relative paths via proxy
       NODE_ENV: development
     depends_on:
       - backend-go
@@ -111,6 +110,7 @@ services:
       - "3000:3000"
     volumes:
       - ./frontend/src:/app/src
+      - ./frontend/next.config.js:/app/next.config.js
       - /app/node_modules
       - /app/.next
     networks:

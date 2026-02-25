@@ -12,10 +12,10 @@ services:
     image: pricecompare-frontend:dev
     environment:
       NODE_ENV: development
-      NEXT_PUBLIC_API_URL: http://localhost:8080 # Updated to point to Go Backend
       WATCHPACK_POLLING: "true"  # Enable polling for file changes in Docker
     volumes:
       - ./frontend/src:/app/src
       - ./frontend/public:/app/public
+      - ./frontend/next.config.js:/app/next.config.js
       - /app/node_modules  # Exclude node_modules from host mount
       - /app/.next         # Exclude .next from host mount
