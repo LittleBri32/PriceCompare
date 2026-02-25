@@ -5,12 +5,16 @@ from loguru import logger
 
 # Product aliases mapping (產品別名映射)
 PRODUCT_ALIASES = {
-    # iPad aliases
-    "iPad11 11吋": ["iPad11 11吋", "iPad A16", "iPad11"],
-    "iPad11 13吋": ["iPad11 13吋", "iPad A16", "iPad11"],
-    "iPad Air 7 (M3) 11吋": ["iPad Air 7", "iPad Air M3 11吋", "iPad Air 7 11吋"],
-    "iPad Air 7 (M3) 13吋": ["iPad Air 7", "iPad Air M3 13吋", "iPad Air 7 13吋"],
-    # Watch aliases - 零售商可能使用不同的命名方式
+    # iPad aliases - Key 必須與資料庫中的 model 欄位完全一致
+    "iPad 11 11吋 (2025)": ["iPad 11", "iPad 11吋", "iPad 2025", "iPad A16"],
+    "iPad 11 13吋 (2025)": ["iPad 11", "iPad 13吋", "iPad 2025", "iPad A16"],
+    "iPad 10 10.9吋 (2022)": ["iPad 10", "iPad 10.9", "iPad 2022"],
+    "iPad Air 7 (M3) 11吋": ["iPad Air 7", "iPad Air M3 11吋", "iPad Air 7 11吋", "iPad Air M3"],
+    "iPad Air 7 (M3) 13吋": ["iPad Air 7", "iPad Air M3 13吋", "iPad Air 7 13吋", "iPad Air M3"],
+    "iPad Pro 11吋 (2024)": ["iPad Pro M4", "iPad Pro 11", "iPad Pro 2024"],
+    "iPad Pro 13吋 (2024)": ["iPad Pro M4", "iPad Pro 13", "iPad Pro 2024"],
+    
+    # Watch aliases
     "Series 11 Wi-Fi": ["Apple Watch Series 11", "Watch Series 11", "Series 11 GPS", "Apple Watch 11"],
     "SE3 GPS": ["Apple Watch SE3", "Watch SE3", "Apple Watch SE 3", "Watch SE 3 GPS", "Apple Watch SE3 GPS"],
     "Ultra 3 LTE": ["Apple Watch Ultra 3", "Watch Ultra 3", "Apple Watch Ultra3", "Ultra 3 GPS+Cellular"],
@@ -113,16 +117,28 @@ def detect_accessories(html_text: str) -> bool:
     return any(keyword in html_text for keyword in accessory_keywords)
 
 
-def validate_price(price: int, official_price: int, threshold: float = 2.0) -> bool:
+def validate_price(price: int, official_price: int, threshold: float = 2.0, min_threshold: float = 0.7) -> bool:
     """
     Validate if scraped price is reasonable.
-    Returns False if price is suspiciously high (> threshold * official_price)
+    - Too high (> threshold * official_price) -> False
+    - Too low (< min_threshold * official_price) -> False (Likely an accessory)
     """
+    if not price or not official_price:
+        return False
+        
     if price <= 0:
         return False
+        
+    # Plan A: Check price floor (Min 70% of official price)
+    if price < official_price * min_threshold:
+        logger.warning(f"Price {price} is too low compared to official price {official_price} (under {min_threshold*100}%). Suspected accessory.")
+        return False
+        
+    # Check price ceiling
     if price > official_price * threshold:
         logger.warning(f"Price {price} seems too high compared to official price {official_price}")
         return False
+        
     return True
 
 
@@ -192,22 +208,31 @@ def validate_model_match(title: str, model: str) -> bool:
     Validate if title matches the exact model (avoiding iPhone 17 matching iPhone 17 Pro).
 
     Rules:
-    - All words in model must appear in title
-    - No extra suffix words (Pro, Max, Plus, Ultra, Mini, Air) unless specified in model
-    - For Watch: GPS/LTE/WiFi must match if specified in model
-
-    Examples:
-        validate_model_match("iPhone 17 256GB", "iPhone 17") -> True
-        validate_model_match("iPhone 17 Pro 256GB", "iPhone 17") -> False (has extra "Pro")
-        validate_model_match("iPhone 17 Pro 256GB", "iPhone 17 Pro") -> True
-        validate_model_match("Apple Watch SE3 GPS 44mm", "SE3 GPS") -> True
-        validate_model_match("Apple Watch Ultra 3 LTE", "Ultra 3 LTE") -> True
+    - Normalizes model name by removing bracketed content (e.g., "(2025)", "(M3)") 
+      for search but keeps core identifiers.
+    - All core words in model must appear in title.
+    - Special rule for iPad: Ignores generation numbers like '7' in 'iPad Air 7' 
+      as they are rarely in titles.
+    - No extra suffix words (Pro, Max, Plus, Ultra, Mini, Air) unless specified in model.
     """
     if not title or not model:
         return False
 
     title_lower = title.lower()
-    model_lower = model.lower()
+    
+    # 1. Normalize model name: Remove bracketed content for matching
+    # Example: "iPad Air 7 (M3) 11吋" -> "iPad Air 7 11吋"
+    clean_model = re.sub(r'\(.*?\)', '', model).strip()
+    
+    # 2. Special rule for iPad: Ignore standalone generation numbers (e.g., Air 7 -> Air)
+    # This prevents matching failure when a title says "iPad Air M3" but DB says "iPad Air 7"
+    if "ipad" in clean_model.lower():
+        clean_model = re.sub(r'\b(7|8|9|10|11)\b', '', clean_model, flags=re.IGNORECASE).strip()
+    
+    # Replace multiple spaces with single space
+    clean_model = re.sub(r'\s+', ' ', clean_model)
+    
+    model_lower = clean_model.lower()
 
     # Normalize "wi-fi" to "wifi" for consistency
     title_lower = title_lower.replace("wi-fi", "wifi")
@@ -218,31 +243,41 @@ def validate_model_match(title: str, model: str) -> bool:
 
     # Check all model words are in title
     if not all(word in title_lower for word in model_words):
+        logger.debug(f"Model mismatch: word from '{model_lower}' missing in title '{title_lower}'")
         return False
 
-    # Get suffixes in model
-    model_suffixes = set(s for s in MODEL_SUFFIXES if s in model_lower)
+    # 3. Suffix Validation (Pro/Max/Plus/Ultra/Mini/Air/FE)
+    # Check if title contains a suffix that IS NOT in the original model
+    original_model_lower = model.lower()
+    model_suffixes = set(s for s in MODEL_SUFFIXES if s in original_model_lower)
 
-    # Check for extra model suffixes in title that aren't in model
-    import re
     for suffix in MODEL_SUFFIXES:
-        # Skip if this suffix is part of the model
+        # Skip if this suffix is part of the original model
         if suffix in model_suffixes:
             continue
 
-        # Check if suffix appears as a separate word in title
+        # If suffix appears in title but NOT in original model, it's a different model
+        # Use regex to match exact word boundary
         if re.search(rf'\b{suffix}\b', title_lower):
             logger.debug(f"Model mismatch: title '{title}' has extra suffix '{suffix}' not in model '{model}'")
             return False
 
-    # Check connectivity suffixes (GPS/LTE/WiFi) - these must match exactly for Watch products
-    model_connectivity = [s for s in CONNECTIVITY_SUFFIXES if s in model_lower]
+    # 4. Connectivity suffixes (GPS/LTE/WiFi) - must match exactly if specified in original model
+    model_connectivity = [s for s in CONNECTIVITY_SUFFIXES if s in original_model_lower]
     if model_connectivity:
-        # Model specifies connectivity, title must have it too
         for conn in model_connectivity:
             if conn not in title_lower:
                 logger.debug(f"Model mismatch: title '{title}' missing connectivity '{conn}' from model '{model}'")
                 return False
+
+    # 5. Plan C: Check for accessory words immediately following the model name
+    # Example: "AirPods Pro 2 保護殼" -> Model name is "AirPods Pro 2", immediately followed by "保護殼"
+    escaped_model = re.escape(model_lower)
+    # Check if any common accessory word follows the model name with only optional spaces/punctuation
+    accessory_follow_pattern = rf'{escaped_model}[\s\W]*(保護|殼|套|矽膠|耳塞|掛勾|防丟|清潔|替換|單耳|海綿)'
+    if re.search(accessory_follow_pattern, title_lower):
+        logger.debug(f"Model match rejected: model name '{model}' is followed by an accessory term in '{title}'")
+        return False
 
     return True
 
@@ -311,29 +346,26 @@ def is_accessory_product(title: str, model: str) -> bool:
 
     Returns:
         True if product is an accessory, False if it's the main product
-
-    Examples:
-        is_accessory_product("iPhone 17 Pro 256GB", "iPhone 17 Pro") -> False
-        is_accessory_product("iPhone 17 Pro 手機殼", "iPhone 17 Pro") -> True
-        is_accessory_product("iPhone 17 Pro 保護貼", "iPhone 17 Pro") -> True
     """
     if not title:
         return False
 
     title_lower = title.lower()
 
-    # Accessory keywords that indicate the product is NOT the phone/tablet itself
+    # Plan B: Expanded accessory keywords
     accessory_keywords = [
         # Chinese accessory names
         "手機殼", "保護殼", "保護套", "皮套", "背蓋",
         "保護貼", "玻璃貼", "螢幕貼", "鋼化膜",
         "充電線", "傳輸線", "充電器", "充電頭", "豆腐頭",
-        "耳機", "耳機套",  # Note: Be careful with AirPods
+        "耳機套", "收納包", "收納盒",
         "支架", "手機架", "車架",
         "行動電源", "背夾電池",
-        "收納包", "收納盒",
         "鍵盤", "觸控筆", "筆套",
         "貼紙", "裝飾",
+        # AirPods specific accessories (Added in Plan B)
+        "耳塞", "替換", "單耳", "防丟", "矽膠", "掛勾", "清潔", "海綿",
+        "[加購]", "[配件]", "(組合)", "組合包",
         # English accessory names
         "case", "cover", "screen protector", "tempered glass",
         "cable", "charger", "adapter",
@@ -346,6 +378,17 @@ def is_accessory_product(title: str, model: str) -> bool:
         if keyword in title_lower:
             logger.debug(f"Accessory detected: title '{title}' contains '{keyword}'")
             return True
+
+    # Plan C: Strict matching for earphone products (AirPods)
+    # If the product category is likely earphones and title is excessively long, it's often a bundle/accessory
+    if "airpods" in model.lower():
+        # Earphone titles are usually concise. If > 45 chars, increase suspicion
+        if len(title) > 45:
+            # Check for words that indicate it's not the primary device
+            suspicious_words = ["適用於", "相容", "專用", "配件"]
+            if any(w in title_lower for w in suspicious_words):
+                logger.debug(f"AirPods match rejected: Title too long and contains suspicious words: '{title}'")
+                return True
 
     return False
 
@@ -402,26 +445,27 @@ def detect_momo_stock_indicators(html_text: str) -> Tuple[bool, bool]:
 
 def get_product_search_terms(model: str) -> List[str]:
     """
-    Get all possible search terms for a product, including aliases.
-
-    Args:
-        model: Product model name
-
-    Returns:
-        List of search terms to try (original model first, then aliases)
-
-    Example:
-        >>> get_product_search_terms("iPad11 11吋")
-        ["iPad11 11吋", "iPad A16", "iPad11"]
+    Get all possible search terms for a product, including aliases and a cleaned primary term.
     """
-    # Start with the original model
-    search_terms = [model]
+    search_terms = []
+    
+    # 1. Cleaned version of the primary model (Highest Priority for search success)
+    # Removes (2025), (M3), and iPad generation numbers like 7, 11
+    clean_primary = re.sub(r'\(.*?\)', '', model).strip()
+    if "ipad" in clean_primary.lower():
+        clean_primary = re.sub(r'\b(7|8|9|10|11)\b', '', clean_primary, flags=re.IGNORECASE).strip()
+    clean_primary = re.sub(r'\s+', ' ', clean_primary)
+    
+    if clean_primary and clean_primary != model:
+        search_terms.append(clean_primary)
 
-    # Check if model has aliases defined
+    # 2. Add original model
+    if model not in search_terms:
+        search_terms.append(model)
+
+    # 3. Add defined aliases
     if model in PRODUCT_ALIASES:
-        aliases = PRODUCT_ALIASES[model]
-        # Add aliases, avoiding duplicates
-        for alias in aliases:
+        for alias in PRODUCT_ALIASES[model]:
             if alias not in search_terms:
                 search_terms.append(alias)
 

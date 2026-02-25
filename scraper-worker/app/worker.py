@@ -13,6 +13,7 @@ from app.scrapers.momo import MOMOScraper
 from app.scrapers.pchome import PChomeScraper
 from app.scrapers.coupang import CoupangScraper
 from app.scrapers.sogi import SOGIScraper
+from app.utils.helpers import validate_price
 from loguru import logger
 
 # Redis connection
@@ -70,6 +71,11 @@ async def scrape_product_task(product_id: int, retailer_ids: list = None):
                 result = await scraper.scrape_product(product.model, product.capacity)
                 
                 if result and result.get("price"):
+                    # Plan A: Validate price before saving
+                    if not validate_price(result["price"], product.official_price):
+                        logger.warning(f"❌ Skipping {product.model} on {retailer.name}: Price {result['price']} failed validation (likely accessory)")
+                        continue
+
                     logger.info(f"✅ Found price for {product.model} on {retailer.name}: {result['price']}")
                     
                     # Create Price record
