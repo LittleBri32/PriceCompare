@@ -67,7 +67,7 @@ export default function PriceTable({ data }: PriceTableProps) {
                   <td className="font-medium text-gray-700">{capacity}</td>
                   <td className="text-right text-gray-600">{formatPrice(product.official_price)}</td>
                   {retailers.map(retailer => {
-                    const priceInfo = productComparison.prices.find(p => p.retailer_name === retailer);
+                    const priceInfo = productComparison.prices?.find(p => p.retailer_name === retailer);
                     const isLowest = priceInfo?.price != null && priceInfo.price === lowest_price;
 
                     return (

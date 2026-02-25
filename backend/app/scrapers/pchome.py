@@ -7,7 +7,10 @@ from .base import BaseScraper
 from ..utils.helpers import (
     detect_accessories,
     convert_capacity_format,
-    is_refurbished_product
+    is_refurbished_product,
+    validate_model_match,
+    validate_capacity_match,
+    is_accessory_product
 )
 
 class PChomeScraper(BaseScraper):
@@ -74,33 +77,44 @@ class PChomeScraper(BaseScraper):
 
             # --- 修改點 4: 遍歷 JSON 資料 ---
             # API 回傳的欄位參考文章: Id, name, price, describe
-            for item in products[:10]:
+            for item in products[:15]:  # Check more products
                 title_text = item.get('name', '')
-                
+
+                # 精確模型匹配（避免 iPhone 17 匹配到 iPhone 17 Pro）
+                if not validate_model_match(title_text, model):
+                    logger.debug(f"PChome: Model mismatch - title '{title_text}' vs model '{model}'")
+                    continue
+
+                # 容量匹配
+                if not validate_capacity_match(title_text, capacity):
+                    logger.debug(f"PChome: Capacity mismatch - title '{title_text}' vs capacity '{capacity}'")
+                    continue
+
+                # 排除配件
+                if is_accessory_product(title_text, model):
+                    logger.debug(f"PChome: Accessory detected - '{title_text}'")
+                    continue
+
                 # 排除福利品
                 if is_refurbished_product(title_text):
-                    continue
-                
-                # 確保型號匹配
-                if model.lower() not in title_text.lower():
                     continue
 
                 # 取得價格
                 price = item.get('price')
-                
+
                 # 價格過濾
                 if price and price > 100000:
                     continue
-                
+
                 # 找到目標
                 target_product = item
                 final_price = price
-                
+
                 # 組合商品網址: https://24h.pchome.com.tw/prod/{Id}
                 prod_id = item.get('Id')
                 if prod_id:
                     final_url = f"https://24h.pchome.com.tw/prod/{prod_id}"
-                
+
                 break
 
             if not target_product:

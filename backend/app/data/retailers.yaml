@@ -1,0 +1,12 @@
+- name: MOMO
+  url: https://www.momoshop.com.tw
+  active: true
+- name: PChome
+  url: https://24h.pchome.com.tw
+  active: true
+- name: Coupang
+  url: https://www.coupang.com.tw
+  active: true
+- name: SOGI
+  url: https://www.sogi.com.tw
+  active: true

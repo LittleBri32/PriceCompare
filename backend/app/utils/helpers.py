@@ -5,11 +5,15 @@ from loguru import logger
 
 # Product aliases mapping (產品別名映射)
 PRODUCT_ALIASES = {
+    # iPad aliases
     "iPad11 11吋": ["iPad11 11吋", "iPad A16", "iPad11"],
     "iPad11 13吋": ["iPad11 13吋", "iPad A16", "iPad11"],
     "iPad Air 7 (M3) 11吋": ["iPad Air 7", "iPad Air M3 11吋", "iPad Air 7 11吋"],
     "iPad Air 7 (M3) 13吋": ["iPad Air 7", "iPad Air M3 13吋", "iPad Air 7 13吋"],
-    # 可以在這裡繼續添加更多別名...
+    # Watch aliases - 零售商可能使用不同的命名方式
+    "Series 11 Wi-Fi": ["Apple Watch Series 11", "Watch Series 11", "Series 11 GPS", "Apple Watch 11"],
+    "SE3 GPS": ["Apple Watch SE3", "Watch SE3", "Apple Watch SE 3", "Watch SE 3 GPS", "Apple Watch SE3 GPS"],
+    "Ultra 3 LTE": ["Apple Watch Ultra 3", "Watch Ultra 3", "Apple Watch Ultra3", "Ultra 3 GPS+Cellular"],
 }
 
 
@@ -173,6 +177,177 @@ def is_refurbished_product(title: str) -> bool:
     ]
 
     return any(keyword.lower() in title.lower() for keyword in refurbished_keywords)
+
+
+# Model suffix list for exact matching
+# These are product line identifiers that distinguish different models
+MODEL_SUFFIXES = ["pro", "max", "plus", "ultra", "mini", "fe", "air"]
+
+# Connectivity suffixes for Watch products - these must match exactly if present in model
+CONNECTIVITY_SUFFIXES = ["gps", "lte", "wifi", "wi-fi", "cellular"]
+
+
+def validate_model_match(title: str, model: str) -> bool:
+    """
+    Validate if title matches the exact model (avoiding iPhone 17 matching iPhone 17 Pro).
+
+    Rules:
+    - All words in model must appear in title
+    - No extra suffix words (Pro, Max, Plus, Ultra, Mini, Air) unless specified in model
+    - For Watch: GPS/LTE/WiFi must match if specified in model
+
+    Examples:
+        validate_model_match("iPhone 17 256GB", "iPhone 17") -> True
+        validate_model_match("iPhone 17 Pro 256GB", "iPhone 17") -> False (has extra "Pro")
+        validate_model_match("iPhone 17 Pro 256GB", "iPhone 17 Pro") -> True
+        validate_model_match("Apple Watch SE3 GPS 44mm", "SE3 GPS") -> True
+        validate_model_match("Apple Watch Ultra 3 LTE", "Ultra 3 LTE") -> True
+    """
+    if not title or not model:
+        return False
+
+    title_lower = title.lower()
+    model_lower = model.lower()
+
+    # Normalize "wi-fi" to "wifi" for consistency
+    title_lower = title_lower.replace("wi-fi", "wifi")
+    model_lower = model_lower.replace("wi-fi", "wifi")
+
+    # Get model words
+    model_words = model_lower.split()
+
+    # Check all model words are in title
+    if not all(word in title_lower for word in model_words):
+        return False
+
+    # Get suffixes in model
+    model_suffixes = set(s for s in MODEL_SUFFIXES if s in model_lower)
+
+    # Check for extra model suffixes in title that aren't in model
+    import re
+    for suffix in MODEL_SUFFIXES:
+        # Skip if this suffix is part of the model
+        if suffix in model_suffixes:
+            continue
+
+        # Check if suffix appears as a separate word in title
+        if re.search(rf'\b{suffix}\b', title_lower):
+            logger.debug(f"Model mismatch: title '{title}' has extra suffix '{suffix}' not in model '{model}'")
+            return False
+
+    # Check connectivity suffixes (GPS/LTE/WiFi) - these must match exactly for Watch products
+    model_connectivity = [s for s in CONNECTIVITY_SUFFIXES if s in model_lower]
+    if model_connectivity:
+        # Model specifies connectivity, title must have it too
+        for conn in model_connectivity:
+            if conn not in title_lower:
+                logger.debug(f"Model mismatch: title '{title}' missing connectivity '{conn}' from model '{model}'")
+                return False
+
+    return True
+
+
+def validate_capacity_match(title: str, capacity: str) -> bool:
+    """
+    Validate if title contains the correct capacity.
+
+    Handles different formats:
+    - 256GB, 256G, 256 GB -> all match "256GB"
+    - 1TB, 1T, 1 TB -> all match "1TB"
+    - 42mm, 46mm -> match watch sizes
+    - 標準, 主動降噪款 -> skip validation (AirPods variants)
+
+    Examples:
+        validate_capacity_match("iPhone 17 256GB", "256GB") -> True
+        validate_capacity_match("iPhone 17 256G", "256GB") -> True
+        validate_capacity_match("iPhone 17 512GB", "256GB") -> False
+    """
+    if not title or not capacity:
+        return False
+
+    # Skip validation for non-storage capacities (AirPods variants)
+    if capacity in ["標準", "主動降噪款"]:
+        return True
+
+    title_lower = title.lower()
+    capacity_lower = capacity.lower()
+
+    # Normalize capacity to check
+    # Extract numeric part and unit
+    import re
+    match = re.match(r'(\d+)\s*(gb|g|tb|t|mm)', capacity_lower)
+    if not match:
+        # Can't parse capacity, skip validation
+        return True
+
+    num = match.group(1)
+    unit = match.group(2)
+
+    # Normalize unit
+    if unit in ['g', 'gb']:
+        unit_variants = [f'{num}gb', f'{num}g', f'{num} gb', f'{num} g']
+    elif unit in ['t', 'tb']:
+        unit_variants = [f'{num}tb', f'{num}t', f'{num} tb', f'{num} t']
+    elif unit == 'mm':
+        unit_variants = [f'{num}mm', f'{num} mm']
+    else:
+        return True
+
+    # Check if any variant exists in title
+    if any(variant in title_lower for variant in unit_variants):
+        return True
+
+    logger.debug(f"Capacity mismatch: title '{title}' does not contain capacity '{capacity}'")
+    return False
+
+
+def is_accessory_product(title: str, model: str) -> bool:
+    """
+    Check if product is an accessory (case, screen protector, etc.) rather than the main product.
+
+    Args:
+        title: Product title
+        model: Expected product model (e.g., "iPhone 17 Pro")
+
+    Returns:
+        True if product is an accessory, False if it's the main product
+
+    Examples:
+        is_accessory_product("iPhone 17 Pro 256GB", "iPhone 17 Pro") -> False
+        is_accessory_product("iPhone 17 Pro 手機殼", "iPhone 17 Pro") -> True
+        is_accessory_product("iPhone 17 Pro 保護貼", "iPhone 17 Pro") -> True
+    """
+    if not title:
+        return False
+
+    title_lower = title.lower()
+
+    # Accessory keywords that indicate the product is NOT the phone/tablet itself
+    accessory_keywords = [
+        # Chinese accessory names
+        "手機殼", "保護殼", "保護套", "皮套", "背蓋",
+        "保護貼", "玻璃貼", "螢幕貼", "鋼化膜",
+        "充電線", "傳輸線", "充電器", "充電頭", "豆腐頭",
+        "耳機", "耳機套",  # Note: Be careful with AirPods
+        "支架", "手機架", "車架",
+        "行動電源", "背夾電池",
+        "收納包", "收納盒",
+        "鍵盤", "觸控筆", "筆套",
+        "貼紙", "裝飾",
+        # English accessory names
+        "case", "cover", "screen protector", "tempered glass",
+        "cable", "charger", "adapter",
+        "stand", "mount", "holder",
+        "power bank", "battery case",
+        "keyboard", "stylus", "pencil grip",
+    ]
+
+    for keyword in accessory_keywords:
+        if keyword in title_lower:
+            logger.debug(f"Accessory detected: title '{title}' contains '{keyword}'")
+            return True
+
+    return False
 
 
 def is_dealer_listing(price: int, official_price: int) -> bool:

@@ -9,7 +9,10 @@ from ..utils.helpers import (
     detect_coupon,
     detect_accessories,
     convert_capacity_format,
-    is_refurbished_product
+    is_refurbished_product,
+    validate_model_match,
+    validate_capacity_match,
+    is_accessory_product
 )
 
 class MOMOScraper(BaseScraper):
@@ -111,11 +114,21 @@ class MOMOScraper(BaseScraper):
                             else:
                                 continue
 
-                    # 關鍵字過濾
-                    model_parts = model.lower().split()
-                    if not all(part in title_text.lower() for part in model_parts):
+                    # 精確模型匹配（避免 iPhone 17 匹配到 iPhone 17 Pro）
+                    if not validate_model_match(title_text, model):
+                        logger.debug(f"MOMO: Model mismatch - title '{title_text}' vs model '{model}'")
                         continue
-                        
+
+                    # 容量匹配
+                    if not validate_capacity_match(title_text, capacity):
+                        logger.debug(f"MOMO: Capacity mismatch - title '{title_text}' vs capacity '{capacity}'")
+                        continue
+
+                    # 排除配件
+                    if is_accessory_product(title_text, model):
+                        logger.debug(f"MOMO: Accessory detected - '{title_text}'")
+                        continue
+
                     # 排除福利品
                     if is_refurbished_product(title_text):
                         continue
@@ -231,14 +244,23 @@ class MOMOScraper(BaseScraper):
 
             for item in product_items:
                 title_text = item.get("name", "")
-                
-                model_parts = model.lower().split()
-                if not all(part in title_text.lower() for part in model_parts):
+
+                # 精確模型匹配
+                if not validate_model_match(title_text, model):
                     continue
-                    
+
+                # 容量匹配
+                if not validate_capacity_match(title_text, capacity):
+                    continue
+
+                # 排除配件
+                if is_accessory_product(title_text, model):
+                    continue
+
+                # 排除福利品
                 if is_refurbished_product(title_text):
                     continue
-                
+
                 price = self._clean_price(item.get("offers", {}).get("price"))
                 if price and price > 100000:
                     continue

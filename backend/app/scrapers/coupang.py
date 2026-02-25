@@ -8,7 +8,10 @@ from ..utils.helpers import (
     extract_cashback,
     detect_accessories,
     convert_capacity_format,
-    is_refurbished_product
+    is_refurbished_product,
+    validate_model_match,
+    validate_capacity_match,
+    is_accessory_product
 )
 
 class CoupangScraper(BaseScraper):
@@ -58,13 +61,29 @@ class CoupangScraper(BaseScraper):
 
             target_product = None
             
-            for item in product_items[:5]:
+            for item in product_items[:10]:  # Check more products
                 title_elem = item.select_one('.name')
                 if not title_elem: continue
                 title_text = title_elem.get_text(strip=True)
 
-                if model.lower() not in title_text.lower(): continue
-                if is_refurbished_product(title_text): continue
+                # 精確模型匹配
+                if not validate_model_match(title_text, model):
+                    logger.debug(f"Coupang: Model mismatch - title '{title_text}' vs model '{model}'")
+                    continue
+
+                # 容量匹配
+                if not validate_capacity_match(title_text, capacity):
+                    logger.debug(f"Coupang: Capacity mismatch - title '{title_text}' vs capacity '{capacity}'")
+                    continue
+
+                # 排除配件
+                if is_accessory_product(title_text, model):
+                    logger.debug(f"Coupang: Accessory detected - '{title_text}'")
+                    continue
+
+                # 排除福利品
+                if is_refurbished_product(title_text):
+                    continue
 
                 # 價格檢查
                 price_elem = item.select_one('strong.price-value, .sales-price')

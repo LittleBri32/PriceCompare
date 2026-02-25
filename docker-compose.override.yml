@@ -1,0 +1,21 @@
+# Development overrides - automatically merged with docker-compose.yml
+# Run with: docker-compose up
+# To use production only: docker-compose -f docker-compose.yml up
+
+version: '3.8'
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    image: pricecompare-frontend:dev
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: http://localhost:8080 # Updated to point to Go Backend
+      WATCHPACK_POLLING: "true"  # Enable polling for file changes in Docker
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+      - /app/node_modules  # Exclude node_modules from host mount
+      - /app/.next         # Exclude .next from host mount
