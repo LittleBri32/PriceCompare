@@ -283,6 +283,13 @@ class ScraperService:
             logger.info(message)
 
             for retailer in retailers:
+                # SOGI 只支援 Apple 產品（iPhone / iPad）
+                if retailer.name == "SOGI":
+                    model_lower = product.model.lower()
+                    if not any(kw in model_lower for kw in ["iphone", "ipad"]):
+                        logger.debug(f"SOGI: skipping non-Apple product {product.model}")
+                        continue
+
                 scraper = self.scrapers.get(retailer.name)
                 if not scraper:
                     continue

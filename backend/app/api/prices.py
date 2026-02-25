@@ -1,12 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
-from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any
 from datetime import date, datetime
 from loguru import logger
 
 from ..database import get_db
-from ..models import Price as PriceModel
+from ..models import Price as PriceModel, Retailer
 from ..schemas import (
     Price,
     ProductPriceComparison,
@@ -90,13 +89,6 @@ def compare_prices_by_date(
     return prices
 
 
-@router.post("/scrape/schedule", include_in_schema=False)
-def trigger_scraping_schedule_redirect():
-    """
-    Redirect for legacy schedule endpoint.
-    """
-    return RedirectResponse(url="/api/prices/scrape", status_code=status.HTTP_308_PERMANENT_REDIRECT)
-
 
 @router.get("/scrape/status", response_model=Dict[str, Any])
 def get_scrape_status():
@@ -115,13 +107,17 @@ async def trigger_scraping(
     """
     Manually trigger price scraping.
     """
+    # 將 retailer_ids 轉換為 retailer_names
+    retailer_names = None
+    if request.retailer_ids:
+        retailers = db.query(Retailer).filter(Retailer.id.in_(request.retailer_ids)).all()
+        retailer_names = [r.name for r in retailers]
+
     scraper_service = ScraperService(db)
-    
-    # Use background_tasks to run the scraping in the background
     background_tasks.add_task(
         scraper_service.scrape_all_products,
         product_ids=request.product_ids,
-        retailer_names=None  # Simplified for now
+        retailer_names=retailer_names
     )
 
     return ScrapeResult(

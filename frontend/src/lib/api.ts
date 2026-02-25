@@ -5,7 +5,8 @@ import {
   ScrapeResult,
   Price,
   Summary,
-  ScrapingStatus
+  ScrapingStatus,
+  Retailer
 } from '@/types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -38,6 +39,10 @@ export async function fetchProductById(id: number): Promise<Product> {
 export async function createProduct(product: Omit<Product, 'id' | 'created_at'>): Promise<Product> {
   const response = await api.post('/api/products', product);
   return response.data;
+}
+
+export async function deleteProduct(id: number): Promise<void> {
+  await api.delete(`/api/products/${id}`);
 }
 
 // Prices API
@@ -77,6 +82,12 @@ export async function triggerScraping(request?: {
 
 export async function fetchScrapingStatus(): Promise<ScrapingStatus> {
   const response = await api.get('/api/prices/scrape/status');
+  return response.data;
+}
+
+// Retailers API
+export async function fetchRetailers(): Promise<Retailer[]> {
+  const response = await api.get('/api/retailers');
   return response.data;
 }
 

@@ -5,11 +5,16 @@ import {
   fetchLatestPrices,
   triggerScraping,
   fetchSummary,
-  fetchScrapingStatus
+  fetchScrapingStatus,
+  fetchProducts,
+  fetchRetailers
 } from '@/lib/api';
-import { ProductPriceComparison, Summary, ScrapingStatus } from '@/types';
+import { Product, ProductPriceComparison, Summary, ScrapingStatus, Retailer } from '@/types';
 import PriceTable from '@/components/PriceTable';
 import LoadingSpinner from '@/components/LoadingSpinner';
+import ProductSelectModal from '@/components/ProductSelectModal';
+import ProductManageModal from '@/components/ProductManageModal';
+import RetailerSelectModal from '@/components/RetailerSelectModal';
 import { exportToCSV } from '@/lib/utils';
 
 function formatLatestScrape(isoString: string) {
@@ -60,6 +65,12 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [scrapingStatus, setScrapingStatus] = useState<ScrapingStatus | null>(null);
+  const [allProducts, setAllProducts] = useState<Product[]>([]);
+  const [allRetailers, setAllRetailers] = useState<Retailer[]>([]);
+  const [showRetailerModal, setShowRetailerModal] = useState(false);
+  const [showSelectModal, setShowSelectModal] = useState(false);
+  const [showManageModal, setShowManageModal] = useState(false);
+  const [pendingRetailerIds, setPendingRetailerIds] = useState<number[]>([]);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
@@ -107,12 +118,16 @@ export default function Home() {
     try {
       setLoading(true);
       setError(null);
-      const [pricesData, summaryData] = await Promise.all([
+      const [pricesData, summaryData, productsData, retailersData] = await Promise.all([
         fetchLatestPrices(),
         fetchSummary(),
+        fetchProducts(),
+        fetchRetailers(),
       ]);
       setPrices(pricesData);
       setSummary(summaryData);
+      setAllProducts(productsData);
+      setAllRetailers(retailersData);
     } catch (err) {
       console.error('Error loading data:', err);
       setError('載入資料時發生錯誤，請稍後再試');
@@ -121,10 +136,24 @@ export default function Home() {
     }
   };
 
-  const handleManualScrape = async () => {
+  const handleOpenScrapeModal = () => {
+    setShowRetailerModal(true);
+  };
+
+  const handleRetailerSelected = (retailerIds: number[]) => {
+    setShowRetailerModal(false);
+    setPendingRetailerIds(retailerIds);
+    setShowSelectModal(true);
+  };
+
+  const handleScrapeSelected = async (selectedIds: number[]) => {
+    setShowSelectModal(false);
     try {
-      await triggerScraping();
-      alert('已開始在背景爬取價格資料，請稍候。');
+      if (selectedIds.length === 0) {
+        return;
+      }
+      await triggerScraping({ product_ids: selectedIds, retailer_ids: pendingRetailerIds });
+      alert(`已開始在背景爬取 ${selectedIds.length} 款產品，請稍候。`);
       startPolling();
     } catch (err) {
       console.error('Error triggering scraping:', err);
@@ -181,7 +210,7 @@ export default function Home() {
           重新整理
         </button>
         <button
-          onClick={handleManualScrape}
+          onClick={handleOpenScrapeModal}
           disabled={scrapingStatus?.is_running}
           className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:bg-gray-400 transition-colors"
         >
@@ -192,6 +221,12 @@ export default function Home() {
           className="px-6 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:bg-gray-400 transition-colors"
         >
           匯出 CSV
+        </button>
+        <button
+          onClick={() => setShowManageModal(true)}
+          className="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+        >
+          管理產品
         </button>
       </div>
 
@@ -207,13 +242,35 @@ export default function Home() {
       <div className="mt-8 p-6 bg-blue-50 rounded-lg">
         <h3 className="font-semibold text-lg mb-3">說明:</h3>
         <ul className="list-disc list-inside space-y-2 text-sm text-gray-700">
-          <li>點擊「手動更新價格」按鈕來獲取即時報價。</li>
+          <li>點擊「手動更新價格」按鈕來選擇要爬取的產品。</li>
           <li>系統會自動標示最低價格的產品 (綠色)。</li>
           <li>庫存狀態會以不同顏色標籤顯示：<span className="font-bold text-green-600">現貨</span>, <span className="font-bold text-orange-500">預購</span>, <span className="font-bold text-red-600">缺貨</span>.</li>
           <li>MOMO 的優惠券和 Coupang 的酷澎幣回饋會特別註記。</li>
           <li>點擊價格可直接前往該商品頁面。</li>
         </ul>
       </div>
+
+      <RetailerSelectModal
+        retailers={allRetailers}
+        isOpen={showRetailerModal}
+        onClose={() => setShowRetailerModal(false)}
+        onConfirm={handleRetailerSelected}
+      />
+
+      <ProductSelectModal
+        products={allProducts}
+        isOpen={showSelectModal}
+        onClose={() => setShowSelectModal(false)}
+        onConfirm={handleScrapeSelected}
+        isLoading={scrapingStatus?.is_running}
+      />
+
+      <ProductManageModal
+        products={allProducts}
+        isOpen={showManageModal}
+        onClose={() => setShowManageModal(false)}
+        onProductsChange={loadData}
+      />
     </div>
   );
 }
