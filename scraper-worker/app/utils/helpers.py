@@ -14,6 +14,11 @@ PRODUCT_ALIASES = {
     "iPad Pro 11吋 (2024)": ["iPad Pro M4", "iPad Pro 11", "iPad Pro 2024"],
     "iPad Pro 13吋 (2024)": ["iPad Pro M4", "iPad Pro 13", "iPad Pro 2024"],
     
+    # AirPods aliases - retailers use various generation naming conventions
+    "AirPods Pro 2": ["AirPods Pro 2", "AirPods Pro (第2代)", "AirPods Pro USB-C"],
+    "AirPods Pro 3": ["AirPods Pro 3", "AirPods Pro (第3代)"],
+    "AirPods 4": ["AirPods 4", "AirPods (第4代)"],
+
     # Watch aliases
     "Series 11 Wi-Fi": ["Apple Watch Series 11", "Watch Series 11", "Series 11 GPS", "Apple Watch 11"],
     "SE3 GPS": ["Apple Watch SE3", "Watch SE3", "Apple Watch SE 3", "Watch SE 3 GPS", "Apple Watch SE3 GPS"],
@@ -246,6 +251,21 @@ def validate_model_match(title: str, model: str) -> bool:
         logger.debug(f"Model mismatch: word from '{model_lower}' missing in title '{title_lower}'")
         return False
 
+    # AirPods generation number check: for "AirPods Pro 2" / "AirPods Pro 3",
+    # require the generation digit to appear after "airpods" in the title.
+    # NOTE: \b doesn't work here because Python's re treats Chinese chars as \w,
+    # so we use (?<!\d)N(?!\d) to match the digit not adjacent to other digits.
+    if "airpods" in model_lower:
+        gen_match = re.search(r'(\d+)', model)  # e.g., "2" from "AirPods Pro 2"
+        if gen_match:
+            n = gen_match.group(1)
+            # Require: generation number appears within 30 chars AFTER "airpods"
+            # Allows "AirPods Pro 2", "AirPods Pro (第2代) USB-C" etc.
+            # Rejects titles where N appears only before "airpods"
+            if not re.search(rf'airpods.{{0,30}}(?<!\d){re.escape(n)}(?!\d)', title_lower):
+                logger.debug(f"AirPods generation mismatch: '{n}' not found after 'airpods' in '{title_lower}'")
+                return False
+
     # 3. Suffix Validation (Pro/Max/Plus/Ultra/Mini/Air/FE)
     # Check if title contains a suffix that IS NOT in the original model
     original_model_lower = model.lower()
@@ -363,8 +383,9 @@ def is_accessory_product(title: str, model: str) -> bool:
         "行動電源", "背夾電池",
         "鍵盤", "觸控筆", "筆套",
         "貼紙", "裝飾",
-        # AirPods specific accessories (Added in Plan B)
+        # AirPods specific accessories
         "耳塞", "替換", "單耳", "防丟", "矽膠", "掛勾", "清潔", "海綿",
+        "充電盒", "充電殼", "防塵塞",  # AirPods charging case / dust plugs
         "[加購]", "[配件]", "(組合)", "組合包",
         # English accessory names
         "case", "cover", "screen protector", "tempered glass",
@@ -379,12 +400,19 @@ def is_accessory_product(title: str, model: str) -> bool:
             logger.debug(f"Accessory detected: title '{title}' contains '{keyword}'")
             return True
 
-    # Plan C: Strict matching for earphone products (AirPods)
-    # If the product category is likely earphones and title is excessively long, it's often a bundle/accessory
+    # Plan C: AirPods-specific checks
     if "airpods" in model.lower():
-        # Earphone titles are usually concise. If > 45 chars, increase suspicion
+        # "適用" (designed for) is a universal signal that this product TARGETS AirPods,
+        # meaning it's an accessory, not AirPods itself.
+        if "適用" in title_lower:
+            logger.debug(f"AirPods accessory: '適用' in title '{title}'")
+            return True
+        # "通用" (universal/compatible) means it works across generations → always accessory
+        if "通用" in title_lower:
+            logger.debug(f"AirPods accessory: '通用' in title '{title}'")
+            return True
+        # Long title with compatibility words
         if len(title) > 45:
-            # Check for words that indicate it's not the primary device
             suspicious_words = ["適用於", "相容", "專用", "配件"]
             if any(w in title_lower for w in suspicious_words):
                 logger.debug(f"AirPods match rejected: Title too long and contains suspicious words: '{title}'")
