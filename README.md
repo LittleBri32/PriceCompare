@@ -67,9 +67,9 @@ graph TD
 
 2.  **設定環境變數**
     ```bash
-    cp backend/.env.example backend/.env
+    cp scraper-worker/.env.example scraper-worker/.env
     cp frontend/.env.example frontend/.env
-    # 注意：backend-go 會共用 backend/.env 的設定
+    # 注意：backend-go 會共用 scraper-worker/.env 的設定
     ```
 
 3.  **啟動系統 (Docker Compose)**
@@ -89,10 +89,10 @@ graph TD
 
 ```bash
 # 爬取所有商品
-curl -X POST http://localhost:8080/api/scrape -d '{"product_ids": []}'
+curl -X POST http://localhost:8080/api/prices/scrape -d '{"product_ids": []}'
 
 # 指定爬取特定商品 (ID: 1)
-curl -X POST http://localhost:8080/api/scrape -d '{"product_ids": [1]}'
+curl -X POST http://localhost:8080/api/prices/scrape -d '{"product_ids": [1]}'
 ```
 
 查看爬蟲進度 (查看 Worker 日誌)：
@@ -152,7 +152,7 @@ docker logs -f pricecompare-backend-python-worker-1
 ## 開發者指南
 
 - **Go 程式碼**: 位於 `backend-go/`。修改後需 `docker-compose up -d --build backend-go`。
-- **Python 爬蟲**: 位於 `backend/app/scrapers/`。修改後需 `docker-compose up -d --build backend-python-worker`。
+- **Python 爬蟲**: 位於 `scraper-worker/app/scrapers/`。修改後需 `docker-compose up -d --build backend-python-worker`。
 - **前端**: 位於 `frontend/`。支援熱重載，修改後重新整理瀏覽器即可。
 
 ## 資料庫結構

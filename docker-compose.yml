@@ -64,7 +64,7 @@ services:
   # ===== Python Scraper Worker =====
   backend-python-worker:
     build:
-      context: ./backend
+      context: ./scraper-worker
       dockerfile: Dockerfile
     image: 7411bu/pricecompare-backend:1.0
     # container_name removed to allow scaling
@@ -86,8 +86,8 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - ./backend/app:/app/app
-      - ./backend/logs:/app/logs
+      - ./scraper-worker/app:/app/app
+      - ./scraper-worker/logs:/app/logs
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro
     networks:
