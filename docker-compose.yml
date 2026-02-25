@@ -1,23 +1,18 @@
 version: '3.8'
 
-# ==========================================
-# PriceComparer Docker Compose Configuration
-# ==========================================
-# Environment files are located in backend/ and frontend/ directories
-
 services:
   # ===== PostgreSQL Database =====
   db:
     image: postgres:15-alpine
     container_name: pricecompare_db
     environment:
-      POSTGRES_DB: pricecompare
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-pricecompare}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?請在 .env 設定 POSTGRES_PASSWORD}
+    ports: 
+      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     networks:
       - pricecompare-network
     healthcheck:
@@ -31,8 +26,6 @@ services:
   redis:
     image: redis:7-alpine
     container_name: pricecompare_redis
-    ports:
-      - "6379:6379"
     networks:
       - pricecompare-network
     healthcheck:
@@ -42,53 +35,59 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # ===== FastAPI Backend =====
-  backend:
+  # ===== Go API Backend (Main) =====
+  backend-go:
     build:
-      context: ./backend
+      context: ./backend-go
       dockerfile: Dockerfile
-    image: 7411bu/pricecompare-backend:1.0
-    container_name: pricecompare_backend
+    container_name: pricecompare_backend_go
     environment:
-      # Database
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
-      POSTGRES_DB: pricecompare
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-
-      # Redis
+      POSTGRES_DB: ${POSTGRES_DB:-pricecompare}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-
-      # API
-      ENVIRONMENT: development
-      API_V1_PREFIX: /api
-      LOG_LEVEL: INFO
-
-      # CORS
-      BACKEND_CORS_ORIGINS: http://localhost:3000,http://frontend:3000
-
-      # Scraping
-      SCRAPING_DELAY: 3
-
-      # Features
-      ENABLE_DOCS: "true"
-
-      # Timezone
       TZ: Asia/Taipei
-
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "8080:8080"
+    networks:
+      - pricecompare-network
+    restart: unless-stopped
+
+  # ===== Python Scraper Worker =====
+  backend-python-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: 7411bu/pricecompare-backend:1.0
+    # container_name removed to allow scaling
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-pricecompare}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: INFO
+      SCRAPING_DELAY: 3
+      TZ: Asia/Taipei
+    command: python -m app.worker
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
       - ./backend/app:/app/app
       - ./backend/logs:/app/logs
-      # Timezone synchronization (Mac users: these files may not exist, TZ env var above is sufficient)
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro
     networks:
@@ -99,14 +98,15 @@ services:
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.dev
     image: 7411bu/pricecompare-frontend:1.0
     container_name: pricecompare_frontend
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      # Point to Go Backend
+      NEXT_PUBLIC_API_URL: http://localhost:8080
       NODE_ENV: development
     depends_on:
-      - backend
+      - backend-go
     ports:
       - "3000:3000"
     volumes:
