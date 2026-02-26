@@ -1,5 +1,5 @@
 import { RetailerPrice } from '@/types';
-import { formatPrice, getStockStatusClass } from '@/lib/utils';
+import { formatPrice, getStockStatusClass, formatDateTime } from '@/lib/utils';
 
 interface PriceCellProps {
   price: RetailerPrice | undefined;
@@ -10,7 +10,7 @@ export default function PriceCell({ price, isLowest }: PriceCellProps) {
   if (!price || !price.price) {
     return (
       <td className="price-cell">
-        <span className="text-gray-400">缺貨</span>
+        <span className="text-gray-400">-</span>
       </td>
     );
   }
@@ -56,6 +56,11 @@ export default function PriceCell({ price, isLowest }: PriceCellProps) {
             <span className="text-blue-600">含配件</span>
           )}
         </div>
+
+        {/* Scraped Time */}
+        {price.scraped_at && (
+          <span className="text-xs text-gray-400">{formatDateTime(price.scraped_at)}</span>
+        )}
       </div>
     </td>
   );

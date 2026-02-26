@@ -2,8 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --color-primary: #4a4a4a;
+  --color-secondary: #809aae;
+}
+
 body {
-  @apply bg-gray-50 text-gray-900;
+  @apply bg-transparent text-gray-800;
 }
 
 /* Custom scrollbar styles */
@@ -30,11 +35,12 @@ body {
 }
 
 .price-table th {
-  @apply sticky top-0 bg-gray-800 text-white px-4 py-3 text-left text-sm font-semibold z-10;
+  background-color: var(--color-primary);
+  @apply sticky top-0 text-white px-4 py-3 text-left text-sm font-semibold z-10;
 }
 
 .price-table td {
-  @apply border border-gray-300 px-4 py-2 text-sm;
+  @apply border border-gray-200 px-4 py-2 text-sm;
 }
 
 /* Price cell styles */
@@ -43,16 +49,18 @@ body {
 }
 
 .price-cell.lowest {
-  @apply bg-green-50 font-bold;
+  border-color: rgba(128, 154, 174, 0.3);
+  @apply bg-gray-50 font-bold border-2;
 }
 
 /* Stock status badges */
 .badge {
-  @apply inline-block px-2 py-1 text-xs rounded-full;
+  @apply inline-block px-2 py-1 text-xs rounded-full font-medium;
 }
 
 .badge-available {
-  @apply bg-blue-100 text-blue-800;
+  background-color: rgba(128, 154, 174, 0.1);
+  color: var(--color-secondary);
 }
 
 .badge-preorder {

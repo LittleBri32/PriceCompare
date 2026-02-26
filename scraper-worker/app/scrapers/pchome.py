@@ -30,7 +30,9 @@ class PChomeScraper(BaseScraper):
         from urllib.parse import quote
         # PChome 習慣使用 256G 而非 256GB
         converted_capacity = convert_capacity_format(capacity, "PChome")
-        search_query = f"{model} {converted_capacity}"
+        # PChome 需要 "Apple" 前綴才能找到 AirPods 實際產品
+        prefix = "Apple " if "airpods" in model.lower() else ""
+        search_query = f"{prefix}{model} {converted_capacity}".strip()
         encoded_query = quote(search_query)
         
         # 參數說明 (參考文章):
@@ -44,27 +46,25 @@ class PChomeScraper(BaseScraper):
         Scrape PChome for product information using API.
         """
         try:
+            # Get official price from DB context if possible (passed via scraping task)
+            # For now, we'll try to find the best match and let worker.py do final validation,
+            # but we can improve the inner loop here.
+            
             search_url = self.build_search_url(model, capacity)
             logger.info(f"Searching PChome API: {search_url}")
 
-            # --- 修改點 2: 抓取 API 資料 ---
-            # 因為是 API，回傳的是純文字 (JSON)，不需要等待特定的 HTML 元素
-            # wait_for="body" 確保請求完成即可
             response_text = await self.fetch_page(search_url, wait_for="body", timeout=30000)
             
-            # 有些瀏覽器直接打開 JSON 會加上 <pre> 標籤，這裡做個簡單清理
             if "<pre" in response_text:
                 soup = BeautifulSoup(response_text, 'lxml')
                 response_text = soup.get_text()
 
-            # --- 修改點 3: 解析 JSON ---
             try:
                 data = json.loads(response_text)
             except json.JSONDecodeError:
                 logger.error("Failed to parse PChome API response as JSON")
                 return self._create_empty_result()
 
-            # 檢查是否有商品 (totalRows > 0 且 prods 不為空)
             if data.get('totalRows', 0) == 0 or not data.get('prods'):
                 logger.warning(f"No products found for {model} {capacity} on PChome API")
                 return self._create_empty_result(status="缺貨")
@@ -75,81 +75,65 @@ class PChomeScraper(BaseScraper):
             final_price = None
             final_url = None
 
-            # --- 修改點 4: 遍歷 JSON 資料 ---
-            # API 回傳的欄位參考文章: Id, name, price, describe
-            for item in products[:15]:  # Check more products
+            # Iterate through products to find the REAL one, not an accessory
+            for item in products[:20]:  # Increase scan range to 20 to bypass accessories
                 title_text = item.get('name', '')
+                price = item.get('price')
 
-                # 精確模型匹配（避免 iPhone 17 匹配到 iPhone 17 Pro）
+                # 1. Price Floor Filter (Standard Apple products aren't < 1500 unless it's a very old model)
+                # If it's AirPods Pro and price < 2000, it's 100% an accessory.
+                if price and price < 1500 and "airpods" in model.lower():
+                    logger.debug(f"PChome: Skipping suspicious low price '{price}' for '{title_text}'")
+                    continue
+
+                # 2. Strict Model Match
                 if not validate_model_match(title_text, model):
                     logger.debug(f"PChome: Model mismatch - title '{title_text}' vs model '{model}'")
                     continue
 
-                # 容量匹配
+                # 3. Capacity Match
                 if not validate_capacity_match(title_text, capacity):
                     logger.debug(f"PChome: Capacity mismatch - title '{title_text}' vs capacity '{capacity}'")
                     continue
 
-                # 排除配件
+                # 4. Accessory Filtering (Plan B & C)
                 if is_accessory_product(title_text, model):
                     logger.debug(f"PChome: Accessory detected - '{title_text}'")
                     continue
 
-                # 排除福利品
+                # 5. Refurbished Check
                 if is_refurbished_product(title_text):
                     continue
 
-                # 取得價格
-                price = item.get('price')
-
-                # 價格過濾
-                if price and price > 100000:
-                    continue
-
-                # 找到目標
+                # Found a likely candidate
                 target_product = item
                 final_price = price
-
-                # 組合商品網址: https://24h.pchome.com.tw/prod/{Id}
                 prod_id = item.get('Id')
                 if prod_id:
                     final_url = f"https://24h.pchome.com.tw/prod/{prod_id}"
-
                 break
 
             if not target_product:
                 return self._create_empty_result(status="缺貨")
 
-            # --- 修改點 5: 確認庫存 ---
-            # API 中的 'ButtonType' 或 'qty' 可以判斷庫存，但搜尋 API 可能沒有即時庫存
-            # 文章提到可以使用 button API 確認，但為了簡化，我們先假設搜尋結果有顯示就是有貨
-            # 或者檢查 API 回傳的 qty (如果有的話)
+            # Stock check logic remains the same
             stock_status = "現貨"
-            
-            # 如果 API 裡的 qty 為 0，則標記缺貨
             if target_product.get('qty', 0) <= 0:
-                 # 有些 API 結構 qty 代表庫存數，有些是 button type
                  stock_status = "缺貨" 
 
-            # 為了保險起見，我們還是進內頁確認一次，順便偵測配件
-            # 這一步如果不做，速度會極快，但可能會買到缺貨商品
             includes_accessories = False
             if final_url:
                 try:
-                    # 快速抓取內頁 HTML 偵測配件與按鈕
                     detail_html = await self.fetch_page(final_url, wait_for="body")
                     includes_accessories = detect_accessories(detail_html)
                     
-                    # 再次確認內頁按鈕狀態
                     detail_soup = BeautifulSoup(detail_html, 'lxml')
-                    buttons = detail_soup.select('button, .o-btn, li.add_cart')
-                    for btn in buttons:
-                        btn_text = btn.get_text(strip=True)
-                        if "貨到通知" in btn_text or "售完" in btn_text:
-                            stock_status = "缺貨"
-                            break
+                    # More specific button check to avoid false positives
+                    buy_button = detail_soup.select_one('#ShoppingButton, .c-button--primary')
+                    if buy_button and ("貨到通知" in buy_button.get_text() or "售完" in buy_button.get_text()):
+                        stock_status = "缺貨"
                 except Exception as e:
-                    logger.warning(f"Failed to fetch detail page, assuming in stock: {e}")
+                    logger.warning(f"Failed to fetch detail page: {e}")
 
             result = {
                 "price": final_price,

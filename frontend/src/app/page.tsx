@@ -35,11 +35,11 @@ function formatLatestScrape(isoString: string) {
 
 function SummaryCard({ title, value, unit }: { title: string; value: string; unit?: string }) {
   return (
-    <div className="bg-white p-4 rounded-lg shadow">
+    <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-100">
       <h3 className="text-sm font-medium text-gray-500">{title}</h3>
-      <p className="mt-1 text-2xl font-semibold text-gray-900">
+      <p className="mt-1 text-2xl font-semibold text-primary">
         {value}
-        {unit && <span className="text-sm font-medium text-gray-500 ml-1">{unit}</span>}
+        {unit && <span className="text-sm font-medium text-gray-400 ml-1">{unit}</span>}
       </p>
     </div>
   );
@@ -47,14 +47,14 @@ function SummaryCard({ title, value, unit }: { title: string; value: string; uni
 
 function ProgressBar({ progress, message }: { progress: number; message: string }) {
   return (
-    <div className="w-full bg-gray-200 rounded-full h-8 dark:bg-gray-700 my-4">
+    <div className="w-full bg-gray-100 rounded-full h-8 my-4 border border-gray-200 overflow-hidden">
       <div
-        className="bg-blue-600 h-8 rounded-full text-white text-sm flex items-center justify-center"
+        className="bg-secondary h-8 rounded-full text-white text-sm flex items-center justify-center transition-all duration-500 ease-out shadow-inner"
         style={{ width: `${progress}%` }}
       >
         {`${Math.round(progress)}%`}
       </div>
-      <p className="text-center text-sm text-gray-600 mt-1">{message}</p>
+      <p className="text-center text-xs font-medium text-gray-500 mt-1">{message}</p>
     </div>
   );
 }
@@ -175,7 +175,7 @@ export default function Home() {
         <p className="text-red-600 text-lg mb-4">{error}</p>
         <button
           onClick={loadData}
-          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+          className="px-6 py-2 bg-primary text-white rounded-lg hover:bg-black transition-colors"
         >
           重新載入
         </button>
@@ -186,8 +186,8 @@ export default function Home() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-3xl font-bold text-gray-800">Apple 產品價格總覽</h1>
-        <p className="text-sm text-gray-500 mt-1">
+        <h1 className="text-3xl font-bold text-primary">Apple 產品價格總覽</h1>
+        <p className="text-sm text-gray-400 mt-1 uppercase tracking-wider font-medium">
           {new Date().toLocaleDateString('zh-TW', { year: 'numeric', month: 'long', day: 'numeric' })}
         </p>
       </div>
@@ -201,30 +201,30 @@ export default function Home() {
         </div>
       )}
 
-      <div className="mb-6 flex gap-4">
-        <button
-          onClick={loadData}
-          disabled={scrapingStatus?.is_running}
-          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 transition-colors"
-        >
-          重新整理
-        </button>
+      <div className="mb-6 flex flex-wrap gap-3">
         <button
           onClick={handleOpenScrapeModal}
           disabled={scrapingStatus?.is_running}
-          className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:bg-gray-400 transition-colors"
+          className="px-5 py-2 border-2 border-primary text-primary rounded-md hover:bg-primary hover:text-white disabled:opacity-50 transition-all font-medium text-sm"
         >
           {scrapingStatus?.is_running ? '爬取中...' : '手動更新價格'}
         </button>
         <button
+          onClick={loadData}
+          disabled={scrapingStatus?.is_running}
+          className="px-5 py-2 border-2 border-primary text-primary rounded-md hover:bg-primary hover:text-white disabled:opacity-50 transition-all font-medium text-sm"
+        >
+          重新整理
+        </button>
+        <button
           onClick={handleExport}
-          className="px-6 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:bg-gray-400 transition-colors"
+          className="px-5 py-2 border-2 border-primary text-primary rounded-md hover:bg-primary hover:text-white transition-all font-medium text-sm"
         >
           匯出 CSV
         </button>
         <button
           onClick={() => setShowManageModal(true)}
-          className="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+          className="px-5 py-2 border-2 border-primary text-primary rounded-md hover:bg-primary hover:text-white transition-all font-medium text-sm"
         >
           管理產品
         </button>
@@ -237,14 +237,18 @@ export default function Home() {
         />
       )}
       
-      <PriceTable data={prices} />
+      <div className="bg-white rounded-lg shadow-sm border border-gray-100 overflow-hidden">
+        <PriceTable data={prices} />
+      </div>
 
-      <div className="mt-8 p-6 bg-blue-50 rounded-lg">
-        <h3 className="font-semibold text-lg mb-3">說明:</h3>
-        <ul className="list-disc list-inside space-y-2 text-sm text-gray-700">
+      <div className="mt-8 p-6 bg-gray-50 border-l-4 border-secondary rounded-r-lg">
+        <h3 className="font-bold text-primary text-lg mb-3 flex items-center">
+          <span className="mr-2">ℹ️</span> 系統說明
+        </h3>
+        <ul className="list-disc list-inside space-y-2 text-sm text-gray-600">
           <li>點擊「手動更新價格」按鈕來選擇要爬取的產品。</li>
-          <li>系統會自動標示最低價格的產品 (綠色)。</li>
-          <li>庫存狀態會以不同顏色標籤顯示：<span className="font-bold text-green-600">現貨</span>, <span className="font-bold text-orange-500">預購</span>, <span className="font-bold text-red-600">缺貨</span>.</li>
+          <li>系統會自動標示最低價格的產品 (表格加框)。</li>
+          <li>庫存狀態會以不同顏色標籤顯示：<span className="font-bold text-secondary">現貨</span>, <span className="font-bold text-yellow-600">預購</span>, <span className="font-bold text-gray-400">缺貨</span>.</li>
           <li>MOMO 的優惠券和 Coupang 的酷澎幣回饋會特別註記。</li>
           <li>點擊價格可直接前往該商品頁面。</li>
         </ul>

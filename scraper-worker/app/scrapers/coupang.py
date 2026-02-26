@@ -27,7 +27,8 @@ class CoupangScraper(BaseScraper):
         Coupang rule: 當搜不到產品，代表缺貨
         """
         converted_capacity = convert_capacity_format(capacity, "Coupang")
-        search_query = f"{model} {converted_capacity}"
+        prefix = "Apple " if "airpods" in model.lower() else ""
+        search_query = f"{prefix}{model} {converted_capacity}".strip()
         encoded_query = quote(search_query)
         return f"{self.base_url}/np/search?component=&q={encoded_query}&channel=user"
 

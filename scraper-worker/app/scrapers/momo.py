@@ -28,7 +28,8 @@ class MOMOScraper(BaseScraper):
         Important: MOMO requires "256G" format, not "256GB"
         """
         converted_capacity = convert_capacity_format(capacity, "MOMO")
-        search_query = f"{model} {converted_capacity}"
+        prefix = "Apple " if "airpods" in model.lower() else ""
+        search_query = f"{prefix}{model} {converted_capacity}".strip()
         encoded_query = quote(search_query)
         # searchType=1 代表以相關度排序
         return f"{self.base_url}/search/searchShop.jsp?keyword={encoded_query}&searchType=1"

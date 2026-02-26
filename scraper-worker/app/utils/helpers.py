@@ -164,6 +164,10 @@ def convert_capacity_format(capacity: str, retailer: str) -> str:
     """
     retailer_upper = retailer.upper()
 
+    # AirPods variant names are not searchable terms — omit from query
+    if capacity in ["標準", "主動降噪款"]:
+        return ""
+
     # Only convert storage capacities (GB, TB)
     if "GB" in capacity or "TB" in capacity:
         if retailer_upper in ["PCHOME", "MOMO"]:
