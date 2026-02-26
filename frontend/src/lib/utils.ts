@@ -91,7 +91,7 @@ import { ProductPriceComparison } from '@/types';
 import Papa from 'papaparse';
 
 export function exportToCSV(data: ProductPriceComparison[]) {
-  const retailers = ['MOMO', 'PChome', 'Coupang', 'SOGI'];
+  const retailers = ['PChome', 'MOMO', 'Coupang', 'SOGI'];
 
   // Group products by model inline
   const groupedData = data.reduce((acc, item) => {

@@ -19,7 +19,7 @@ export default function PriceTable({ data }: PriceTableProps) {
 
   const groupedData = groupProductsByModel(data);
   const models = Object.keys(groupedData);
-  const retailers = ['MOMO', 'PChome', 'Coupang', 'SOGI'];
+  const retailers = ['PChome', 'MOMO', 'Coupang', 'SOGI'];
 
   const parseCapacity = (capacity: string): number => {
     const value = parseInt(capacity.replace(/[^0-9]/g, ''));
