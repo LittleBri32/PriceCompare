@@ -59,6 +59,13 @@ function ProgressBar({ progress, message }: { progress: number; message: string 
   );
 }
 
+const CATEGORIES = [
+  { label: 'iPhone', value: 'iPhone' },
+  { label: 'iPad', value: 'iPad' },
+  { label: 'AirPods', value: 'AirPods' },
+  { label: 'Apple Watch', value: 'Watch' },
+];
+
 export default function Home() {
   const [prices, setPrices] = useState<ProductPriceComparison[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -71,6 +78,7 @@ export default function Home() {
   const [showSelectModal, setShowSelectModal] = useState(false);
   const [showManageModal, setShowManageModal] = useState(false);
   const [pendingRetailerIds, setPendingRetailerIds] = useState<number[]>([]);
+  const [activeCategory, setActiveCategory] = useState<string>('iPhone');
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
@@ -162,8 +170,10 @@ export default function Home() {
   };
 
   const handleExport = () => {
-    exportToCSV(prices);
+    exportToCSV(filteredPrices);
   };
+
+  const filteredPrices = prices.filter(p => p.product.category === activeCategory);
 
   if (loading) {
     return <LoadingSpinner />;
@@ -200,6 +210,25 @@ export default function Home() {
           <SummaryCard title="最近更新時間" value={formatLatestScrape(summary.latest_scrape)} />
         </div>
       )}
+
+      <div className="flex gap-1 border-b border-gray-200 mb-6">
+        {CATEGORIES.map(cat => {
+          const count = prices.filter(p => p.product.category === cat.value).length;
+          return (
+            <button
+              key={cat.value}
+              onClick={() => setActiveCategory(cat.value)}
+              className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
+                activeCategory === cat.value
+                  ? 'border-b-2 border-primary text-primary bg-white'
+                  : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {cat.label} ({count})
+            </button>
+          );
+        })}
+      </div>
 
       <div className="mb-6 flex flex-wrap gap-3">
         <button
@@ -238,7 +267,7 @@ export default function Home() {
       )}
       
       <div className="bg-white rounded-lg shadow-sm border border-gray-100 overflow-hidden">
-        <PriceTable data={prices} />
+        <PriceTable data={filteredPrices} />
       </div>
 
       <div className="mt-8 p-6 bg-gray-50 border-l-4 border-secondary rounded-r-lg">
