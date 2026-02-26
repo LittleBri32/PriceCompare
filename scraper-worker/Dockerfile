@@ -40,17 +40,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN groupadd --gid 1000 appgroup && \
     useradd --uid 1000 --gid appgroup --shell /bin/bash --create-home appuser
 
-# Copy application code
-COPY ./app ./app
-
-# Set ownership
-RUN chown -R appuser:appgroup /app
-
-# Switch to non-root user
+# Install Playwright browser BEFORE copying code
+# Code changes won't invalidate this cached layer
 USER appuser
-
-# Install Playwright browser (As appuser)
 RUN playwright install chromium
+
+# Copy application code with correct ownership in a single layer
+# Using --chown avoids a separate RUN chown layer (which would duplicate all files)
+COPY --chown=appuser:appgroup ./app ./app
 
 # Default: run the scraper worker
 CMD ["python", "-m", "app.worker"]
