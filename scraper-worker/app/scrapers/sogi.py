@@ -1,3 +1,7 @@
+import json
+import os
+import asyncio
+import re
 from typing import Dict, List, Optional
 from bs4 import BeautifulSoup
 from loguru import logger
@@ -12,17 +16,24 @@ from ..utils.helpers import (
 )
 from urllib.parse import quote
 from playwright.async_api import async_playwright
-import re
+import redis
+
+SOGI_PRODUCT_MAP_KEY = "sogi:apple:product_map"
+SOGI_CACHE_TTL = 3600  # 1 小時
+
 
 class SOGIScraper(BaseScraper):
     """
     Scraper for SOGI shopping site.
-    Updated based on HackMD '公版商品資料表-標準格式說明' for correct selectors.
+    使用 Redis 快取品牌頁產品地圖，避免多 Worker 重複爬取同一頁面。
     """
 
     def __init__(self):
         super().__init__("SOGI")
         self.base_url = "https://www.sogi.com.tw"
+        redis_host = os.getenv("REDIS_HOST", "localhost")
+        redis_port = int(os.getenv("REDIS_PORT", "6379"))
+        self.redis_client = redis.Redis(host=redis_host, port=redis_port, db=0)
 
     async def init_browser(self):
         """Override to bypass SOGI's anti-bot 403 detection."""
@@ -53,78 +64,102 @@ class SOGIScraper(BaseScraper):
         encoded_query = quote(search_query)
         return f"{self.base_url}/search?key={encoded_query}"
 
-    def _get_brand_url(self, model: str) -> str:
+    async def _get_product_map(self) -> List[Dict]:
         """
-        根據 SOGI 實際 URL 格式：/brands/{BrandName}/{NumericID}
-        例如 Apple 品牌頁為 https://www.sogi.com.tw/brands/Apple/116
-        """
-        model_lower = model.lower()
-        brands = {
-            "iphone": ("Apple", "116"), "ipad": ("Apple", "116"), 
-        }
-
-        for key, (brand_name, brand_id) in brands.items():
-            if key in model_lower:
-                if brand_id:
-                    return f"{self.base_url}/brands/{brand_name}/{brand_id}"
-                else:
-                    return f"{self.base_url}/brands/{brand_name}"
-        return f"{self.base_url}/brands"
-
-    async def scrape_product(self, model: str, capacity: str) -> Dict:
-        """
-        Scrape SOGI for product information using HackMD defined selectors.
+        取得 SOGI Apple 品牌頁所有產品的 title→href 對應表。
+        優先從 Redis 快取讀取，cache miss 才爬品牌頁。
         """
         try:
-            # 1. 進入品牌列表頁
-            target_url = self._get_brand_url(model)
-            logger.info(f"Visiting SOGI Brand Page: {target_url}")
+            cached = self.redis_client.get(SOGI_PRODUCT_MAP_KEY)
+            if cached:
+                product_map = json.loads(cached)
+                logger.info(f"SOGI: Using cached product map from Redis ({len(product_map)} products)")
+                return product_map
+        except Exception as e:
+            logger.warning(f"SOGI: Redis read failed, will fetch fresh: {e}")
 
-            html_content = await self.fetch_page(target_url)
-            if not html_content:
+        logger.info("SOGI: Cache miss, fetching brand page...")
+        return await self._fetch_and_cache_product_map()
+
+    async def _fetch_and_cache_product_map(self) -> List[Dict]:
+        """
+        爬取 SOGI Apple 品牌頁，解析所有產品 title→href，存入 Redis。
+        捲動頁面確保 lazy-load 的產品都出現。
+        """
+        brand_url = f"{self.base_url}/brands/Apple/116"
+        await self.fetch_page(brand_url)
+        await self.page.wait_for_load_state('networkidle', timeout=15000)
+
+        # 捲動到底部 3 次，確保 lazy-load 的產品都載入
+        for _ in range(3):
+            await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            await asyncio.sleep(1)
+
+        html = await self.page.content()
+        soup = BeautifulSoup(html, 'lxml')
+
+        product_map = []
+        for item in soup.select('div.mix-item'):
+            link_elem = item.select_one('a[event-element-target]')
+            if not link_elem:
+                continue
+            title = link_elem.get('event-element-target', '').strip()
+            href = link_elem.get('href', '').strip()
+            if title and href:
+                product_map.append({"title": title, "href": href})
+
+        logger.info(f"SOGI: Fetched {len(product_map)} products from brand page")
+
+        if product_map:
+            try:
+                self.redis_client.setex(SOGI_PRODUCT_MAP_KEY, SOGI_CACHE_TTL, json.dumps(product_map, ensure_ascii=False))
+                logger.info(f"SOGI: Product map stored in Redis (TTL={SOGI_CACHE_TTL}s)")
+            except Exception as e:
+                logger.warning(f"SOGI: Failed to store product map in Redis: {e}")
+
+        return product_map
+
+    async def scrape_product(self, model: str, capacity: str, official_price: int = 0) -> Dict:
+        """
+        Scrape SOGI for product information.
+        品牌頁使用 Redis 快取，避免重複爬取。
+        """
+        try:
+            # 1. 取得產品地圖（Redis 快取或爬品牌頁）
+            product_map = await self._get_product_map()
+
+            if not product_map:
+                logger.warning("SOGI: Product map is empty")
                 return self._create_empty_result()
 
-            # 等待 JS 動態渲染完成（SOGI 為 SPA，domcontentloaded 不夠）
-            await self.page.wait_for_load_state('networkidle', timeout=15000)
-            html_content = await self.page.content()
-
-            soup = BeautifulSoup(html_content, 'lxml')
-            
-            product_items = soup.select('div.mix-item')
-            
+            # 2. 在地圖中找符合 model 的產品
             sogi_product_url = None
 
-            # 2. 在列表頁尋找正確型號
-            for item in product_items:
-                # 產品名稱在 <a event-element-target="..."> 屬性中
-                link_elem = item.select_one('a[event-element-target]')
-                if not link_elem:
-                    continue
-
-                title_text = link_elem.get('event-element-target', '').strip()
-                if not title_text:
-                    continue
+            for entry in product_map:
+                title_text = entry["title"]
+                href = entry["href"]
 
                 if not validate_model_match(title_text, model):
                     logger.debug(f"SOGI: Model mismatch - title '{title_text}' vs model '{model}'")
                     continue
 
-                # 排除配件
                 if is_accessory_product(title_text, model):
                     logger.debug(f"SOGI: Accessory detected - '{title_text}'")
                     continue
 
-                # 排除福利品
+                if not validate_capacity_match(title_text, capacity):
+                    logger.debug(f"SOGI: Capacity mismatch - '{title_text}' vs capacity '{capacity}'")
+                    continue
+
                 if is_refurbished_product(title_text):
                     continue
 
-                href = link_elem.get('href', '')
-                if href:
-                    sogi_product_url = self.base_url + href if not href.startswith('http') else href
-                    break
+                sogi_product_url = self.base_url + href if not href.startswith('http') else href
+                logger.info(f"SOGI: Found product '{title_text}' → {sogi_product_url}")
+                break
 
             if not sogi_product_url:
-                logger.warning(f"No SOGI product link found for {model} in mix-item list")
+                logger.warning(f"No SOGI product link found for {model}")
                 return self._create_empty_result(status="缺貨")
 
             # 3. 進入商品詳情頁
@@ -134,80 +169,90 @@ class SOGIScraper(BaseScraper):
                 return self._create_empty_result()
 
             prod_soup = BeautifulSoup(product_html, 'lxml')
-            
-            # [HackMD 修正點 3] 資料來源：商品詳情 - 顏色
-            # 文件指定：從 <div class="text-center section-color"> 內的 <a> 提取
+
+            # 顏色資訊
             colors = []
             color_section = prod_soup.select_one('div.section-color')
             if color_section:
                 for a in color_section.select('a'):
                     c_name = a.get_text(strip=True)
-                    # 文件要求：跳過「全部」選項
                     if c_name and "全部" not in c_name:
                         colors.append(c_name)
-            
-            if not colors:
-                colors = ["標準色"] # 若無顏色區塊，設為預設值
 
-            # 4. 提取價格 (針對特定容量)
-            # SOGI 頁面通常有多個容量按鈕，需找到對應容量的價格
+            if not colors:
+                colors = ["標準色"]
+
+            # 4. 提取價格（針對特定容量）
             capacity_std = convert_capacity_format(capacity, "SOGI").upper()
-            
-            # 尋找包含容量文字的價格連結/按鈕
-            # 這裡搜尋所有價格相關連結
             price_links = prod_soup.select('a[href*="/prices/"]')
-            
+
             final_price = 0
             final_url = sogi_product_url
             found_capacity = False
 
+            logger.debug(f"SOGI: Searching {len(price_links)} price links for capacity '{capacity_std}'")
+
             for link in price_links:
                 link_text = link.get_text(strip=True).upper()
-                
-                # 比對容量 (例如 "256GB")
-                if capacity_std in link_text:
+                href = link.get('href', '')
+                href_upper = href.upper()
+
+                logger.debug(f"SOGI: Checking price link - text='{link_text}', href='{href}'")
+
+                # AirPods 容量為空字串時，直接用第一個 /prices/ 連結
+                if not capacity_std:
                     found_capacity = True
-                    href = link.get('href', '')
                     final_url = self.base_url + href if not href.startswith('http') else href
-                    
-                    # [HackMD 修正點 4] 價格處理
-                    # 文件要求：從價格標籤提取，移除貨幣符號和分隔符
-                    # 嘗試抓取 .text-primary (通常是價格顏色)
-                    price_elem = link.select_one('.text-primary')
-                    raw_price = price_elem.get_text(strip=True) if price_elem else link_text
-                    
-                    # 移除非數字字符 (保留數字)
-                    clean_price_str = re.sub(r'[^\d]', '', raw_price)
-                    
-                    if clean_price_str:
-                        # 找出字串中所有的數字群組
-                        # 避免抓到 "256" (容量) 當作價格，通常價格是比較大的數字
-                        possible_prices = [int(p) for p in re.findall(r'\d+', clean_price_str)]
-                        valid_prices = [p for p in possible_prices if p > 1000] # 假設手機價格 > 1000
-                        
-                        if valid_prices:
-                            final_price = max(valid_prices)
-                    
-                    break
+                    logger.info(f"SOGI: AirPods variant - using first price link: {href}")
+                else:
+                    # 主要：用 validate_capacity_match 做彈性文字比對
+                    text_match = validate_capacity_match(link_text, capacity_std)
+                    # 備用：檢查 href URL slug 中的容量
+                    href_match = capacity_std in href_upper
+
+                    if not (text_match or href_match):
+                        continue
+
+                    found_capacity = True
+                    final_url = self.base_url + href if not href.startswith('http') else href
+                    match_method = "text" if text_match else "href"
+                    logger.info(f"SOGI: Capacity '{capacity_std}' matched via {match_method} - href='{href}'")
+
+                # 提取價格
+                price_elem = link.select_one('.text-primary')
+                raw_price = price_elem.get_text(strip=True) if price_elem else link_text
+
+                clean_price_str = re.sub(r'[^\d]', '', raw_price)
+                if clean_price_str:
+                    possible_prices = [int(p) for p in re.findall(r'\d+', clean_price_str)]
+                    valid_prices = [p for p in possible_prices if p > 1000]
+                    if valid_prices:
+                        final_price = max(valid_prices)
+
+                break
 
             if not found_capacity:
-                # 若找不到該容量按鈕，可能只有單一規格或缺貨
-                logger.warning(f"Capacity {capacity} not explicitly found, checking main price.")
-                # 嘗試直接抓取頁面主價格 (若頁面標題包含該容量)
+                all_links_info = [(l.get_text(strip=True), l.get('href', '')) for l in price_links]
+                logger.warning(f"SOGI: No capacity match for '{capacity_std}'. Available links: {all_links_info}")
+                # 嘗試從頁面主價格區塊抓取
                 page_title = prod_soup.select_one('h1')
-                if page_title and capacity_std in page_title.get_text(strip=True).upper():
-                     # 嘗試抓取主價格區塊
-                     main_price_elem = prod_soup.select_one('.price-main, .h2.text-primary')
-                     if main_price_elem:
-                         clean_p = re.sub(r'[^\d]', '', main_price_elem.get_text(strip=True))
-                         if clean_p:
-                             final_price = int(clean_p)
+                if page_title and capacity_std and capacity_std in page_title.get_text(strip=True).upper():
+                    main_price_elem = prod_soup.select_one('.price-main, .h2.text-primary')
+                    if main_price_elem:
+                        clean_p = re.sub(r'[^\d]', '', main_price_elem.get_text(strip=True))
+                        if clean_p:
+                            final_price = int(clean_p)
 
-            # 5. 判斷庫存與狀態
+            # 5. 官方售價上限檢查
+            if official_price and final_price and final_price > official_price:
+                logger.warning(f"SOGI: Price {final_price} > official {official_price}, discarding")
+                final_price = 0
+
+            # 6. 判斷庫存與狀態
             stock_status = "現貨"
             if not final_price or final_price == 0:
                 stock_status = "缺貨"
-            
+
             page_text = prod_soup.get_text()
             if "停產" in page_text or "暫無報價" in page_text:
                 stock_status = "缺貨"
@@ -220,9 +265,7 @@ class SOGIScraper(BaseScraper):
                 "has_coupon": False,
                 "cashback_note": None,
                 "includes_accessories": detect_accessories(page_text),
-                # 根據 HackMD 文件「每行唯一性」，雖然這裡回傳單一 Dict，
-                # 但我們附上顏色列表，供上層邏輯展開成多筆資料
-                "available_colors": colors 
+                "available_colors": colors
             }
 
             logger.info(f"SOGI Result for {model} {capacity}: {final_price} | Colors: {colors}")

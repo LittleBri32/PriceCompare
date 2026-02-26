@@ -40,10 +40,10 @@ class CoupangScraper(BaseScraper):
         except ValueError:
             return None
 
-    async def scrape_product(self, model: str, capacity: str) -> Dict:
+    async def scrape_product(self, model: str, capacity: str, official_price: int = 0) -> Dict:
         """
         Scrape Coupang for product information.
-        
+
         Coupang rules:
         1. 搜不到產品 = 缺貨
         2. 10幾萬代表缺貨
@@ -55,60 +55,53 @@ class CoupangScraper(BaseScraper):
 
             product_items = soup.select('ul#productList > li, .search-product')
 
-            # 查價須知：當搜不到產品，代表"缺貨"
             if not product_items:
                 logger.warning(f"No products found for {model} {capacity} on Coupang (Rule: Out of Stock)")
                 return self._create_empty_result(status="缺貨")
 
-            target_product = None
-            
-            for item in product_items[:10]:  # Check more products
+            candidates = []
+
+            for item in product_items[:10]:
                 title_elem = item.select_one('.name')
-                if not title_elem: continue
+                if not title_elem:
+                    continue
                 title_text = title_elem.get_text(strip=True)
 
-                # 精確模型匹配
                 if not validate_model_match(title_text, model):
-                    logger.debug(f"Coupang: Model mismatch - title '{title_text}' vs model '{model}'")
                     continue
-
-                # 容量匹配
                 if not validate_capacity_match(title_text, capacity):
-                    logger.debug(f"Coupang: Capacity mismatch - title '{title_text}' vs capacity '{capacity}'")
                     continue
-
-                # 排除配件
-                if is_accessory_product(title_text, model):
-                    logger.debug(f"Coupang: Accessory detected - '{title_text}'")
-                    continue
-
-                # 排除福利品
                 if is_refurbished_product(title_text):
                     continue
 
-                # 價格檢查
                 price_elem = item.select_one('strong.price-value, .sales-price')
                 price_str = price_elem.get_text(strip=True) if price_elem else None
                 price = self._clean_price(price_str)
 
-                # 查價須知：10幾萬代表缺貨
-                if price and price > 100000:
-                    logger.info(f"Skipping high price product on Coupang: {price}")
+                if not price or price > 100000:
+                    continue
+                    
+                if is_accessory_product(title_text, model, price=price, official_price=official_price):
                     continue
 
-                target_product = item
-                break
+                # 官方售價上限
+                if official_price and price > official_price:
+                    logger.debug(f"Coupang: Price {price} > official {official_price}, skipping '{title_text}'")
+                    continue
 
-            # 如果搜得到但都是不符合條件的(例如都是高價或福利品)，也視為缺貨
-            if not target_product:
-                 return self._create_empty_result(status="缺貨")
+                link_elem = item.select_one('a')
+                url = urljoin(self.base_url, link_elem.get('href')) if link_elem else None
+                candidates.append({"elem": item, "price": price, "url": url})
 
-            # 提取資訊
-            price_elem = target_product.select_one('strong.price-value, .sales-price')
-            price = self._clean_price(price_elem.get_text(strip=True)) if price_elem else None
+            if not candidates:
+                return self._create_empty_result(status="缺貨")
 
-            link_elem = target_product.select_one('a')
-            product_url = urljoin(self.base_url, link_elem.get('href')) if link_elem else None
+            # 取最低價候選
+            best = min(candidates, key=lambda x: x["price"])
+            target_product = best["elem"]
+            price = best["price"]
+            product_url = best["url"]
+            logger.info(f"Coupang: Picked cheapest from {len(candidates)} candidates: {price}")
 
             # 庫存狀態
             stock_status = "現貨"

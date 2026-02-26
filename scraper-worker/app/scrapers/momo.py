@@ -1,4 +1,3 @@
-import json
 from typing import Dict, Optional
 import re
 from bs4 import BeautifulSoup
@@ -28,8 +27,8 @@ class MOMOScraper(BaseScraper):
         Important: MOMO requires "256G" format, not "256GB"
         """
         converted_capacity = convert_capacity_format(capacity, "MOMO")
-        prefix = "Apple " if "airpods" in model.lower() else ""
-        search_query = f"{prefix}{model} {converted_capacity}".strip()
+        # Remove Apple prefix, especially for AirPods to find better third-party bundle deals
+        search_query = f"{model} {converted_capacity}".strip()
         encoded_query = quote(search_query)
         # searchType=1 代表以相關度排序
         return f"{self.base_url}/search/searchShop.jsp?keyword={encoded_query}&searchType=1"
@@ -43,256 +42,123 @@ class MOMOScraper(BaseScraper):
         except (ValueError, TypeError):
             return None
 
-    async def scrape_product(self, model: str, capacity: str) -> Dict:
+    async def scrape_product(self, model: str, capacity: str, official_price: int = 0) -> Dict:
         """
         Scrape MOMO for product information.
         """
         try:
             search_url = self.build_search_url(model, capacity)
             logger.info(f"Searching MOMO: {search_url}")
-            
+
             html_content = await self.fetch_page(search_url)
             if not html_content:
                 return self._create_empty_result()
-                
+
             soup = BeautifulSoup(html_content, 'lxml')
 
-            # --- 策略 1: 嘗試 JSON-LD 解析 ---
-            script_tag = soup.find("script", {"type": "application/ld+json"})
-            product_items = []
-            use_json = False
+            # 使用 HTML 解析取得完整搜尋結果（JSON-LD 資料集有限且不保證包含最低價）
+            html_items = soup.select('.searchPrdList > li, .listArea ul > li, #BodyBase li, div.searchPrdListArea ul li')
+            logger.info(f"Found {len(html_items)} products via HTML")
 
-            if script_tag:
-                try:
-                    json_text = script_tag.string.strip()
-                    # [FIX] 移除可能導致 JSON 解析失敗的控制字符
-                    json_text = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', json_text)
-                    
-                    json_data = json.loads(json_text)
-                    # MOMO 的 JSON 結構有時是直接的 ItemList，有時包在 mainEntity
-                    if json_data.get('@type') == 'ItemList':
-                        product_items = json_data.get("itemListElement", [])
-                    else:
-                        product_items = json_data.get("mainEntity", {}).get("itemListElement", [])
-                    
-                    if product_items:
-                        use_json = True
-                        logger.info(f"Using JSON-LD data, found {len(product_items)} products")
-                except Exception as e:
-                    logger.warning(f"JSON-LD parsing failed: {e}")
+            if not html_items:
+                return self._create_empty_result(status="缺貨")
 
-            # --- 策略 2: 如果 JSON 失敗，使用 HTML 解析 (主要修復點) ---
-            if not use_json or not product_items:
-                logger.info("Falling back to HTML parsing")
-                
-                # [FIX] 擴充選擇器，確保能抓到列表項目
-                html_items = soup.select('.searchPrdList > li, .listArea ul > li, #BodyBase li, div.searchPrdListArea ul li')
-                logger.info(f"Found {len(html_items)} products via HTML")
+            candidates = []
 
-                if not html_items:
-                    return self._create_empty_result(status="缺貨")
-
-                target_product_elem = None
-                
-                # 遍歷搜尋結果
-                for item in html_items:
-                    # 抓取標題
-                    title_elem = item.select_one('.prdName, h3.prdName, div.prdName, .goodsName, .title')
-                    if title_elem:
-                        title_text = title_elem.get_text(strip=True)
-                    else:
-                        # 嘗試從連結的 title 屬性獲取
-                        link_container = item.select_one('div.goodsUrl')
-                        link_check = link_container.select_one('a') if link_container else item.select_one('a.goodsUrl')
-                        
-                        if link_check and link_check.get('title'):
-                            title_text = link_check.get('title')
-                        else:
-                            # 最後手段：直接找 li 下的第一個 img 的 alt
-                            img_check = item.select_one('img')
-                            if img_check and img_check.get('alt'):
-                                title_text = img_check.get('alt')
-                            else:
-                                continue
-
-                    # 精確模型匹配（避免 iPhone 17 匹配到 iPhone 17 Pro）
-                    if not validate_model_match(title_text, model):
-                        logger.debug(f"MOMO: Model mismatch - title '{title_text}' vs model '{model}'")
-                        continue
-
-                    # 容量匹配
-                    if not validate_capacity_match(title_text, capacity):
-                        logger.debug(f"MOMO: Capacity mismatch - title '{title_text}' vs capacity '{capacity}'")
-                        continue
-
-                    # 排除配件
-                    if is_accessory_product(title_text, model):
-                        logger.debug(f"MOMO: Accessory detected - '{title_text}'")
-                        continue
-
-                    # 排除福利品
-                    if is_refurbished_product(title_text):
-                        continue
-
-                    # 檢查價格
-                    price_elem = item.select_one('.price b, .money .price, .price, .priceArea, span.price')
-                    if price_elem:
-                        price = self._clean_price(price_elem.get_text(strip=True))
-                        if price and price > 100000:
-                            continue
-                    else:
-                        continue
-
-                    target_product_elem = item
-                    break
-
-                if not target_product_elem:
-                    logger.warning(f"No matching product found in HTML list for {model}")
-                    return self._create_empty_result(status="缺貨")
-
-                # 提取資訊
-                price_elem = target_product_elem.select_one('.price b, .money .price, .price, .priceArea, span.price')
-                price = self._clean_price(price_elem.get_text(strip=True)) if price_elem else None
-
-                # [FIX] 修正 URL 提取邏輯
-                product_url = None
-                
-                # 方法 A: 新結構
-                link_container = target_product_elem.select_one('div.goodsUrl')
-                if link_container:
-                    link_elem = link_container.select_one('a')
-                    if link_elem and link_elem.get('href'):
-                        product_url = link_elem.get('href')
-
-                # 方法 B: 舊結構
-                if not product_url:
-                    link_elem = target_product_elem.select_one('a.goodsUrl')
-                    if link_elem and link_elem.get('href'):
-                        product_url = link_elem.get('href')
-                
-                # 方法 C: 暴力法
-                if not product_url:
-                    links = target_product_elem.select('a')
-                    for link in links:
-                        href = link.get('href', '')
-                        if href and 'goodsDetail' in href and 'javascript' not in href:
-                            product_url = href
-                            break
-                
-                if product_url:
-                    if not product_url.startswith('http'):
-                        if not product_url.startswith('/'):
-                            product_url = '/' + product_url
-                        product_url = f"{self.base_url}{product_url}"
+            for item in html_items:
+                title_elem = item.select_one('.prdName, h3.prdName, div.prdName, .goodsName, .title')
+                if title_elem:
+                    title_text = title_elem.get_text(strip=True)
                 else:
-                    logger.error("Failed to extract URL from HTML element")
+                    link_container = item.select_one('div.goodsUrl')
+                    link_check = link_container.select_one('a') if link_container else item.select_one('a.goodsUrl')
 
-                # 檢查庫存（HTML 模式）
-                # [FIX] 根據指示：顯示 "速" 代表有貨、沒顯示則代表沒貨
-                stock_status = "缺貨" # 預設為缺貨
+                    if link_check and link_check.get('title'):
+                        title_text = link_check.get('title')
+                    else:
+                        img_check = item.select_one('img')
+                        if img_check and img_check.get('alt'):
+                            title_text = img_check.get('alt')
+                        else:
+                            continue
 
-                # 1. 檢查 .iconArea 內的文字 (對應 <div class="iconArea"><i>速</i>...</div>)
-                icon_area = target_product_elem.select_one('.iconArea')
-                if icon_area and '速' in icon_area.get_text():
-                    stock_status = "現貨"
-                
-                # 2. 檢查圖片標籤 (針對舊版面或圖片式 Icon)
-                # 如果尚未判定為現貨，再檢查圖片
-                if stock_status == "缺貨":
-                    icon_imgs = target_product_elem.select('img.iconArea, img.statusIcon, img')
-                    for img in icon_imgs:
-                        alt_text = img.get('alt', '') or img.get('title', '')
-                        if '速' in alt_text or '快速到貨' in alt_text:
-                            stock_status = "現貨"
-                            break
-
-                item_text = target_product_elem.get_text()
-
-                # 進入內頁檢查詳細資訊 (二次確認)
-                has_coupon = False
-                includes_accessories = False
-
-                if product_url:
-                    try:
-                        product_html = await self.fetch_page(product_url)
-                        if product_html:
-                            detail_soup = BeautifulSoup(product_html, 'lxml')
-                            full_text = detail_soup.get_text()
-
-                            # 內頁若明確寫售完，則覆蓋狀態
-                            if "售完" in full_text or "補貨中" in full_text:
-                                stock_status = "缺貨"
-
-                            has_coupon = detect_coupon(full_text)
-                            includes_accessories = detect_accessories(full_text)
-                    except Exception as e:
-                        logger.error(f"Error fetching MOMO detail: {e}")
-
-                result = {
-                    "price": price,
-                    "stock_status": stock_status,
-                    "product_url": product_url,
-                    "has_coupon": has_coupon,
-                    "cashback_note": "mo幣回饋" if "mo幣" in item_text else None,
-                    "includes_accessories": includes_accessories
-                }
-
-                logger.info(f"MOMO scraping result (HTML mode) for {model} {capacity}: {result}")
-                return result
-
-            # --- JSON 模式處理邏輯 (如果上面 JSON 解析成功) ---
-            target_product_data = None
-
-            for item in product_items:
-                title_text = item.get("name", "")
-
-                # 精確模型匹配
                 if not validate_model_match(title_text, model):
                     continue
-
-                # 容量匹配
                 if not validate_capacity_match(title_text, capacity):
                     continue
-
-                # 排除配件
-                if is_accessory_product(title_text, model):
-                    continue
-
-                # 排除福利品
                 if is_refurbished_product(title_text):
                     continue
 
-                price = self._clean_price(item.get("offers", {}).get("price"))
-                if price and price > 100000:
+                price_elem = item.select_one('.price b, .money .price, .price, .priceArea, span.price')
+                if not price_elem:
+                    continue
+                price = self._clean_price(price_elem.get_text(strip=True))
+                if not price or price > 100000:
                     continue
 
-                target_product_data = item
-                break
+                # Pass price and official_price to enable price-floor protection mechanism
+                if is_accessory_product(title_text, model, price=price, official_price=official_price):
+                    continue
 
-            if not target_product_data:
+                # 官方售價上限
+                if official_price and price > official_price:
+                    logger.debug(f"MOMO: Price {price} > official {official_price}, skipping '{title_text}'")
+                    continue
+
+                candidates.append({"elem": item, "price": price})
+
+            if not candidates:
+                logger.warning(f"No matching product found in HTML list for {model}")
                 return self._create_empty_result(status="缺貨")
 
-            price = self._clean_price(target_product_data.get("offers", {}).get("price"))
-            product_url = target_product_data.get("url")
+            # 取最低價候選
+            best = min(candidates, key=lambda x: x["price"])
+            target_product_elem = best["elem"]
+            logger.info(f"MOMO: Picked cheapest from {len(candidates)} candidates: {best['price']}")
 
-            # JSON URL 補救措施
+            price_elem = target_product_elem.select_one('.price b, .money .price, .price, .priceArea, span.price')
+            price = self._clean_price(price_elem.get_text(strip=True)) if price_elem else None
+
+            product_url = None
+            link_container = target_product_elem.select_one('div.goodsUrl')
+            if link_container:
+                link_elem = link_container.select_one('a')
+                if link_elem and link_elem.get('href'):
+                    product_url = link_elem.get('href')
+
             if not product_url:
-                product_url = target_product_data.get("offers", {}).get("url")
+                link_elem = target_product_elem.select_one('a.goodsUrl')
+                if link_elem and link_elem.get('href'):
+                    product_url = link_elem.get('href')
 
-            # 確保 URL 是絕對路徑
-            if product_url and not product_url.startswith('http'):
-                 product_url = f"{self.base_url}{product_url}"
+            if not product_url:
+                for link in target_product_elem.select('a'):
+                    href = link.get('href', '')
+                    if href and 'goodsDetail' in href and 'javascript' not in href:
+                        product_url = href
+                        break
 
-            # 庫存判斷 (JSON 模式維持原樣，或可考慮如果 JSON 沒資料則依賴內頁)
-            stock_status = "現貨"
-            availability = target_product_data.get("offers", {}).get("availability")
-            if availability and availability != "https://schema.org/InStock":
-                stock_status = "缺貨"
-            
-            if "登記" in target_product_data.get("name", ""):
-                stock_status = "缺貨"
+            if product_url:
+                if not product_url.startswith('http'):
+                    if not product_url.startswith('/'):
+                        product_url = '/' + product_url
+                    product_url = f"{self.base_url}{product_url}"
+            else:
+                logger.error("Failed to extract URL from HTML element")
 
-            # 內頁檢查
+            stock_status = "缺貨"
+            icon_area = target_product_elem.select_one('.iconArea')
+            if icon_area and '速' in icon_area.get_text():
+                stock_status = "現貨"
+
+            if stock_status == "缺貨":
+                for img in target_product_elem.select('img.iconArea, img.statusIcon, img'):
+                    alt_text = img.get('alt', '') or img.get('title', '')
+                    if '速' in alt_text or '快速到貨' in alt_text:
+                        stock_status = "現貨"
+                        break
+
+            item_text = target_product_elem.get_text()
             has_coupon = False
             includes_accessories = False
 
@@ -303,9 +169,7 @@ class MOMOScraper(BaseScraper):
                         detail_soup = BeautifulSoup(product_html, 'lxml')
                         full_text = detail_soup.get_text()
 
-                        if "登記" in full_text and "購買" not in full_text:
-                             stock_status = "缺貨"
-                        if "補貨中" in full_text or "售完" in full_text:
+                        if "售完" in full_text or "補貨中" in full_text:
                             stock_status = "缺貨"
 
                         has_coupon = detect_coupon(full_text)
@@ -318,12 +182,13 @@ class MOMOScraper(BaseScraper):
                 "stock_status": stock_status,
                 "product_url": product_url,
                 "has_coupon": has_coupon,
-                "cashback_note": None,
+                "cashback_note": "mo幣回饋" if "mo幣" in item_text else None,
                 "includes_accessories": includes_accessories
             }
 
-            logger.info(f"MOMO scraping result for {model} {capacity}: {result}")
+            logger.info(f"MOMO result for {model} {capacity}: {result}")
             return result
+
 
         except Exception as e:
             logger.error(f"Error scraping MOMO for {model} {capacity}: {e}")

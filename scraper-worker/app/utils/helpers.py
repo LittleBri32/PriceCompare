@@ -281,8 +281,9 @@ def validate_model_match(title: str, model: str) -> bool:
             continue
 
         # If suffix appears in title but NOT in original model, it's a different model
-        # Use regex to match exact word boundary
-        if re.search(rf'\b{suffix}\b', title_lower):
+        # Use (?<![a-zA-Z])...(?![a-zA-Z]) instead of \b because Python treats
+        # CJK characters as \w, so \b fails between ASCII and Chinese (e.g. "Pro第3代")
+        if re.search(rf'(?<![a-zA-Z]){suffix}(?![a-zA-Z])', title_lower):
             logger.debug(f"Model mismatch: title '{title}' has extra suffix '{suffix}' not in model '{model}'")
             return False
 
@@ -324,9 +325,13 @@ def validate_capacity_match(title: str, capacity: str) -> bool:
     if not title or not capacity:
         return False
 
-    # Skip validation for non-storage capacities (AirPods variants)
-    if capacity in ["標準", "主動降噪款"]:
-        return True
+    # AirPods variant discrimination: "標準" vs "主動降噪款"
+    ANC_KEYWORDS = ["降噪", "anc", "noise cancell"]
+    title_lower_check = title.lower()
+    if capacity == "主動降噪款":
+        return any(kw in title_lower_check for kw in ANC_KEYWORDS)
+    elif capacity == "標準":
+        return not any(kw in title_lower_check for kw in ANC_KEYWORDS)
 
     title_lower = title.lower()
     capacity_lower = capacity.lower()
@@ -360,13 +365,15 @@ def validate_capacity_match(title: str, capacity: str) -> bool:
     return False
 
 
-def is_accessory_product(title: str, model: str) -> bool:
+def is_accessory_product(title: str, model: str, price: Optional[int] = None, official_price: Optional[int] = None) -> bool:
     """
     Check if product is an accessory (case, screen protector, etc.) rather than the main product.
 
     Args:
         title: Product title
         model: Expected product model (e.g., "iPhone 17 Pro")
+        price: Current price of the product
+        official_price: Official price from DB
 
     Returns:
         True if product is an accessory, False if it's the main product
@@ -375,6 +382,17 @@ def is_accessory_product(title: str, model: str) -> bool:
         return False
 
     title_lower = title.lower()
+
+    # Plan A: Price-based protection
+    # If price is high enough (>= 80% of official price), it's likely a bundle/deal, not just an accessory.
+    if price and official_price and price >= (official_price * 0.8):
+        # Even if it looks like an accessory by title, the high price suggests it's the main product.
+        # We still perform a quick check for very specific "only-accessory" terms.
+        strict_accessory_terms = ["單賣", "只有", "僅含", "不含主機", "不含耳機"]
+        if any(term in title_lower for term in strict_accessory_terms):
+            logger.debug(f"Accessory detected (Strict): title '{title}' contains strict exclusion term")
+            return True
+        return False
 
     # Plan B: Expanded accessory keywords
     accessory_keywords = [
@@ -390,7 +408,7 @@ def is_accessory_product(title: str, model: str) -> bool:
         # AirPods specific accessories
         "耳塞", "替換", "單耳", "防丟", "矽膠", "掛勾", "清潔", "海綿",
         "充電盒", "充電殼", "防塵塞",  # AirPods charging case / dust plugs
-        "[加購]", "[配件]", "(組合)", "組合包",
+        "[加購]", "[配件]", 
         # English accessory names
         "case", "cover", "screen protector", "tempered glass",
         "cable", "charger", "adapter",

@@ -84,13 +84,14 @@ class BaseScraper(ABC):
             raise
 
     @abstractmethod
-    async def scrape_product(self, model: str, capacity: str) -> Dict:
+    async def scrape_product(self, model: str, capacity: str, official_price: int = 0) -> Dict:
         """
         Scrape product information for given model and capacity.
 
         Args:
             model: Product model (e.g., "iPhone 17")
             capacity: Storage capacity (e.g., "256GB")
+            official_price: Official retail price; candidates with price > official_price are skipped
 
         Returns:
             Dictionary containing:

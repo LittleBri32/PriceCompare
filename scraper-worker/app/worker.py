@@ -48,10 +48,9 @@ async def scrape_product_task(product_id: int, retailer_ids: list = None):
         logger.info(f"Starting scrape task for: {product.model} ({product.capacity}) with {len(retailers)} retailers")
 
         for retailer in retailers:
-            # SOGI 只支援 Apple 產品（iPhone / iPad）
             if retailer.name == "SOGI":
                 model_lower = product.model.lower()
-                if not any(kw in model_lower for kw in ["iphone", "ipad"]):
+                if not any(kw in model_lower for kw in ["iphone", "ipad", "airpods", "series", "se3", "ultra"]):
                     logger.debug(f"SOGI: skipping non-Apple product {product.model}")
                     continue
 
@@ -68,7 +67,7 @@ async def scrape_product_task(product_id: int, retailer_ids: list = None):
                 # Perform scraping
                 # Note: Some scrapers might have slightly different signatures, 
                 # but base.py defines scrape_product(model, capacity)
-                result = await scraper.scrape_product(product.model, product.capacity)
+                result = await scraper.scrape_product(product.model, product.capacity, product.official_price or 0)
                 
                 if result and result.get("price"):
                     # Plan A: Validate price before saving

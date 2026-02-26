@@ -41,20 +41,16 @@ class PChomeScraper(BaseScraper):
         # sort: sale/dc (有貨優先)
         return f"{self.search_api}?q={encoded_query}&page=1&sort=sale/dc"
 
-    async def scrape_product(self, model: str, capacity: str) -> Dict:
+    async def scrape_product(self, model: str, capacity: str, official_price: int = 0) -> Dict:
         """
         Scrape PChome for product information using API.
         """
         try:
-            # Get official price from DB context if possible (passed via scraping task)
-            # For now, we'll try to find the best match and let worker.py do final validation,
-            # but we can improve the inner loop here.
-            
             search_url = self.build_search_url(model, capacity)
             logger.info(f"Searching PChome API: {search_url}")
 
             response_text = await self.fetch_page(search_url, wait_for="body", timeout=30000)
-            
+
             if "<pre" in response_text:
                 soup = BeautifulSoup(response_text, 'lxml')
                 response_text = soup.get_text()
@@ -70,56 +66,52 @@ class PChomeScraper(BaseScraper):
                 return self._create_empty_result(status="缺貨")
 
             products = data.get('prods', [])
-            
-            target_product = None
-            final_price = None
-            final_url = None
+            candidates = []
 
-            # Iterate through products to find the REAL one, not an accessory
-            for item in products[:20]:  # Increase scan range to 20 to bypass accessories
+            for item in products[:20]:
                 title_text = item.get('name', '')
                 price = item.get('price')
 
-                # 1. Price Floor Filter (Standard Apple products aren't < 1500 unless it's a very old model)
-                # If it's AirPods Pro and price < 2000, it's 100% an accessory.
-                if price and price < 1500 and "airpods" in model.lower():
+                if not price or price <= 0:
+                    continue
+
+                if price < 1500 and "airpods" in model.lower():
                     logger.debug(f"PChome: Skipping suspicious low price '{price}' for '{title_text}'")
                     continue
 
-                # 2. Strict Model Match
                 if not validate_model_match(title_text, model):
-                    logger.debug(f"PChome: Model mismatch - title '{title_text}' vs model '{model}'")
                     continue
 
-                # 3. Capacity Match
                 if not validate_capacity_match(title_text, capacity):
-                    logger.debug(f"PChome: Capacity mismatch - title '{title_text}' vs capacity '{capacity}'")
                     continue
 
-                # 4. Accessory Filtering (Plan B & C)
-                if is_accessory_product(title_text, model):
-                    logger.debug(f"PChome: Accessory detected - '{title_text}'")
-                    continue
-
-                # 5. Refurbished Check
                 if is_refurbished_product(title_text):
                     continue
 
-                # Found a likely candidate
-                target_product = item
-                final_price = price
-                prod_id = item.get('Id')
-                if prod_id:
-                    final_url = f"https://24h.pchome.com.tw/prod/{prod_id}"
-                break
+                if is_accessory_product(title_text, model, price=price, official_price=official_price):
+                    continue
 
-            if not target_product:
+                # 官方售價上限：price > official_price 必定錯誤
+                if official_price and price > official_price:
+                    logger.debug(f"PChome: Price {price} > official {official_price}, skipping '{title_text}'")
+                    continue
+
+                prod_id = item.get('Id')
+                url = f"https://24h.pchome.com.tw/prod/{prod_id}" if prod_id else None
+                candidates.append({"item": item, "price": price, "url": url})
+
+            if not candidates:
                 return self._create_empty_result(status="缺貨")
 
-            # Stock check logic remains the same
+            # 取最低價候選
+            best = min(candidates, key=lambda x: x["price"])
+            target_product = best["item"]
+            final_price = best["price"]
+            final_url = best["url"]
+            logger.info(f"PChome: Picked cheapest from {len(candidates)} candidates: {final_price}")
+
+            # Stock check logic - default to in-stock, verify with detail page
             stock_status = "現貨"
-            if target_product.get('qty', 0) <= 0:
-                 stock_status = "缺貨" 
 
             includes_accessories = False
             if final_url:
