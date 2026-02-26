@@ -122,47 +122,58 @@ class SOGIScraper(BaseScraper):
     async def scrape_product(self, model: str, capacity: str, official_price: int = 0) -> Dict:
         """
         Scrape SOGI for product information.
-        品牌頁使用 Redis 快取，避免重複爬取。
+        分層邏輯：
+        1. 識別產品大類 (iPhone, iPad, AirPods, Watch)
+        2. 品牌頁清單比對型號 (iPhone/iPad 在此不比對容量)
+        3. 產品詳情頁比對具體容量價格
         """
         try:
-            # 1. 取得產品地圖（Redis 快取或爬品牌頁）
+            # 1. 識別產品類別
+            model_lower = model.lower()
+            is_iphone_ipad = any(kw in model_lower for kw in ["iphone", "ipad"])
+            is_airpods_watch = any(kw in model_lower for kw in ["airpods", "series", "watch", "ultra", "se3"])
+
+            # 2. 取得產品地圖（Redis 快取或爬品牌頁）
             product_map = await self._get_product_map()
 
             if not product_map:
                 logger.warning("SOGI: Product map is empty")
                 return self._create_empty_result()
 
-            # 2. 在地圖中找符合 model 的產品
+            # 3. 在清單中找符合產品
             sogi_product_url = None
 
             for entry in product_map:
                 title_text = entry["title"]
                 href = entry["href"]
 
+                # A. 基本型號比對
                 if not validate_model_match(title_text, model):
-                    logger.debug(f"SOGI: Model mismatch - title '{title_text}' vs model '{model}'")
                     continue
 
+                # B. 過濾配件與福利品
                 if is_accessory_product(title_text, model):
-                    logger.debug(f"SOGI: Accessory detected - '{title_text}'")
                     continue
-
-                if not validate_capacity_match(title_text, capacity):
-                    logger.debug(f"SOGI: Capacity mismatch - '{title_text}' vs capacity '{capacity}'")
-                    continue
-
                 if is_refurbished_product(title_text):
                     continue
 
+                # C. 分層容量比對
+                # iPhone/iPad 在品牌頁標題通常不帶容量，故跳過第一階段容量比對
+                # AirPods/Watch 的容量(標準/降噪/尺寸)在標題中是區分不同產品頁的關鍵
+                if is_airpods_watch:
+                    if not validate_capacity_match(title_text, capacity):
+                        continue
+                
+                # 若走到這，代表初步匹配成功
                 sogi_product_url = self.base_url + href if not href.startswith('http') else href
-                logger.info(f"SOGI: Found product '{title_text}' → {sogi_product_url}")
+                logger.info(f"SOGI: Identified product link for {model}: {sogi_product_url}")
                 break
 
             if not sogi_product_url:
-                logger.warning(f"No SOGI product link found for {model}")
+                logger.warning(f"No SOGI product link found for {model} (Category identified: {'iPhone/iPad' if is_iphone_ipad else 'Other'})")
                 return self._create_empty_result(status="缺貨")
 
-            # 3. 進入商品詳情頁
+            # 4. 進入商品詳情頁
             logger.info(f"Navigating to product page: {sogi_product_url}")
             product_html = await self.fetch_page(sogi_product_url)
             if not product_html:
