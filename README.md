@@ -131,8 +131,8 @@ cloudflared tunnel --url http://localhost:3000
 ### 1. 重新啟動服務
 每當電腦重啟或需要重新啟動系統時，請在專案根目錄執行以下指令。我們建議開啟多個 Worker 以大幅提升爬取速度：
 ```bash
-# 啟動核心服務，並同時開啟 3 個爬蟲 Worker
-docker-compose up -d --scale backend-python-worker=3
+# 啟動核心服務，並同時開啟 4 個爬蟲 Worker
+  docker-compose up -d --build --scale backend-python-worker=4
 ```
 
 ### 2. 開放給家人使用 (遠端訪問)

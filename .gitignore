@@ -96,3 +96,6 @@ dump.rdb
 
 # PostgreSQL
 *.sql.gz
+
+# Function Demand
+docs/problems.txt
