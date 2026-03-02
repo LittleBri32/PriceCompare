@@ -365,6 +365,154 @@ def validate_capacity_match(title: str, capacity: str) -> bool:
     return False
 
 
+def validate_ipad_brand_match(title: str, model: str) -> bool:
+    """
+    Validate if a SOGI brand page title matches an iPad model.
+
+    iPad brand page titles may omit screen size (e.g., "iPad Air M3" without "11吋"),
+    so we match flexibly:
+    - Core product line (iPad, iPad Air, iPad Pro) must appear in title
+    - Chip info (M3, M4, A16) is checked if present in both title and model
+    - Screen size: if title contains a size, it must match model's size;
+      if title has no size, still passes
+    - Suffix validation prevents "iPad Air" from matching "iPad Pro"
+
+    Args:
+        title: SOGI brand page product title
+        model: DB model name (e.g., "iPad Air 7 (M3) 11吋")
+
+    Returns:
+        True if title matches the iPad model
+    """
+    if not title or not model:
+        return False
+
+    title_lower = title.lower()
+    model_lower = model.lower()
+
+    # 1. Extract core iPad product line from model
+    # Order matters: check longer names first
+    ipad_lines = ["ipad pro", "ipad air", "ipad mini", "ipad"]
+    core_line = None
+    for line in ipad_lines:
+        if line in model_lower:
+            core_line = line
+            break
+
+    if not core_line or core_line not in title_lower:
+        return False
+
+    # 2. Suffix validation: prevent "iPad Air" matching "iPad Pro" etc.
+    for suffix in MODEL_SUFFIXES:
+        if suffix in core_line:
+            continue  # This suffix is part of the core line (e.g., "air" in "ipad air")
+        if re.search(rf'(?<![a-zA-Z]){suffix}(?![a-zA-Z])', title_lower):
+            logger.debug(f"iPad brand mismatch: title '{title}' has extra suffix '{suffix}' not in model '{model}'")
+            return False
+
+    # 3. Extract and check chip info from bracketed content
+    chip_match = re.search(r'\((.*?)\)', model)
+    if chip_match:
+        chip = chip_match.group(1).lower()  # e.g., "m3", "m4"
+        # If title contains ANY chip identifier, verify it matches
+        if re.search(r'\b(m[0-9]+|a[0-9]+)\b', title_lower):
+            if chip not in title_lower:
+                logger.debug(f"iPad brand mismatch: chip '{chip}' not in title '{title}'")
+                return False
+
+    # 4. Screen size: flexible matching
+    # Extract size from model (e.g., "11吋", "13吋", "10.9吋")
+    model_size_match = re.search(r'(\d+\.?\d*)吋', model)
+    if model_size_match:
+        model_size = model_size_match.group(1)  # e.g., "11", "13", "10.9"
+        # Check if title contains ANY size info
+        title_size_match = re.search(r'(\d+\.?\d*)吋', title)
+        if title_size_match:
+            # Title has size → must match model's size
+            title_size = title_size_match.group(1)
+            if model_size != title_size:
+                logger.debug(f"iPad brand mismatch: size {model_size}吋 != title size {title_size}吋")
+                return False
+        # If title has no 吋 size info, pass through (SOGI might omit it)
+
+    # 5. Filter accessories and refurbished (delegated to caller)
+    logger.debug(f"iPad brand match: title '{title}' matches model '{model}'")
+    return True
+
+
+def validate_watch_brand_match(title: str, model: str) -> bool:
+    """
+    Validate if a SOGI brand page title matches an Apple Watch model.
+
+    Watch brand page titles may omit physical size (e.g., "Apple Watch Series 11"
+    without "46mm"), so we match the series name and connectivity only.
+
+    Args:
+        title: SOGI brand page product title
+        model: DB model name (e.g., "Series 11 Wi-Fi", "SE3 GPS", "Ultra 3 LTE")
+
+    Returns:
+        True if title matches the Watch model
+    """
+    if not title or not model:
+        return False
+
+    title_lower = title.lower().replace("wi-fi", "wifi")
+    model_lower = model.lower().replace("wi-fi", "wifi")
+
+    # 1. Extract Watch series identifier from model
+    # Patterns: "Series 11", "SE3", "Ultra 3"
+    series_patterns = [
+        (r'(series\s*\d+)', "series"),      # "Series 11"
+        (r'(se\s*\d+)', "se"),              # "SE3"
+        (r'(ultra\s*\d+)', "ultra"),        # "Ultra 3"
+    ]
+
+    series_id = None
+    series_type = None
+    for pattern, stype in series_patterns:
+        m = re.search(pattern, model_lower)
+        if m:
+            series_id = m.group(1)
+            series_type = stype
+            break
+
+    if not series_id:
+        logger.debug(f"Watch brand mismatch: cannot extract series from model '{model}'")
+        return False
+
+    # Normalize spaces for matching: "se 3" == "se3"
+    series_id_no_space = series_id.replace(" ", "")
+    title_no_space = title_lower.replace(" ", "")
+
+    if series_id_no_space not in title_no_space:
+        logger.debug(f"Watch brand mismatch: series '{series_id}' not in title '{title}'")
+        return False
+
+    # 2. Suffix validation: prevent "Ultra" matching non-Ultra, "SE" matching non-SE
+    for suffix in MODEL_SUFFIXES:
+        if suffix in series_id:
+            continue  # This suffix is part of the series name
+        if re.search(rf'(?<![a-zA-Z]){suffix}(?![a-zA-Z])', title_lower):
+            logger.debug(f"Watch brand mismatch: title '{title}' has extra suffix '{suffix}'")
+            return False
+
+    # 3. Connectivity: if model specifies GPS/LTE/WiFi, check consistency
+    # Only enforce if title ALSO mentions connectivity
+    model_conn = [s for s in CONNECTIVITY_SUFFIXES if s in model_lower]
+    title_has_conn = any(s in title_lower for s in CONNECTIVITY_SUFFIXES)
+
+    if model_conn and title_has_conn:
+        for conn in model_conn:
+            if conn not in title_lower:
+                logger.debug(f"Watch brand mismatch: connectivity '{conn}' not in title '{title}'")
+                return False
+
+    # 4. Do NOT check physical size (46mm, 42mm) — deferred to detail page
+    logger.debug(f"Watch brand match: title '{title}' matches model '{model}'")
+    return True
+
+
 def is_accessory_product(title: str, model: str, price: Optional[int] = None, official_price: Optional[int] = None) -> bool:
     """
     Check if product is an accessory (case, screen protector, etc.) rather than the main product.

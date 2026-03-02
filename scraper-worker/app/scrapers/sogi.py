@@ -11,6 +11,8 @@ from ..utils.helpers import (
     convert_capacity_format,
     validate_model_match,
     validate_capacity_match,
+    validate_ipad_brand_match,
+    validate_watch_brand_match,
     is_accessory_product,
     is_refurbished_product
 )
@@ -128,10 +130,12 @@ class SOGIScraper(BaseScraper):
         3. 產品詳情頁比對具體容量價格
         """
         try:
-            # 1. 識別產品類別
+            # 1. 識別產品類別（四條獨立路徑）
             model_lower = model.lower()
-            is_iphone_ipad = any(kw in model_lower for kw in ["iphone", "ipad"])
-            is_airpods_watch = any(kw in model_lower for kw in ["airpods", "series", "watch", "ultra", "se3"])
+            is_iphone = "iphone" in model_lower
+            is_ipad = "ipad" in model_lower
+            is_airpods = "airpods" in model_lower
+            is_watch = any(kw in model_lower for kw in ["series", "watch", "ultra", "se3"])
 
             # 2. 取得產品地圖（Redis 快取或爬品牌頁）
             product_map = await self._get_product_map()
@@ -147,30 +151,48 @@ class SOGIScraper(BaseScraper):
                 title_text = entry["title"]
                 href = entry["href"]
 
-                # A. 基本型號比對
-                if not validate_model_match(title_text, model):
-                    continue
-
-                # B. 過濾配件與福利品
+                # 共用：過濾配件與福利品
                 if is_accessory_product(title_text, model):
                     continue
                 if is_refurbished_product(title_text):
                     continue
 
-                # C. 分層容量比對
-                # iPhone/iPad 在品牌頁標題通常不帶容量，故跳過第一階段容量比對
-                # AirPods/Watch 的容量(標準/降噪/尺寸)在標題中是區分不同產品頁的關鍵
-                if is_airpods_watch:
+                # 四條獨立路徑
+                if is_iphone:
+                    # iPhone：只比對型號，品牌頁不比對容量
+                    if not validate_model_match(title_text, model):
+                        continue
+
+                elif is_ipad:
+                    # iPad：彈性匹配（容許品牌頁無螢幕尺寸資訊）
+                    if not validate_ipad_brand_match(title_text, model):
+                        continue
+
+                elif is_airpods:
+                    # AirPods：比對型號 + 容量（標準/降噪）
+                    if not validate_model_match(title_text, model):
+                        continue
                     if not validate_capacity_match(title_text, capacity):
                         continue
-                
+
+                elif is_watch:
+                    # Watch：比對系列與連線類型，品牌頁不比對尺寸
+                    if not validate_watch_brand_match(title_text, model):
+                        continue
+
+                else:
+                    # 未知類別，用通用匹配
+                    if not validate_model_match(title_text, model):
+                        continue
+
                 # 若走到這，代表初步匹配成功
                 sogi_product_url = self.base_url + href if not href.startswith('http') else href
                 logger.info(f"SOGI: Identified product link for {model}: {sogi_product_url}")
                 break
 
+            category_name = "iPhone" if is_iphone else "iPad" if is_ipad else "AirPods" if is_airpods else "Watch" if is_watch else "Unknown"
             if not sogi_product_url:
-                logger.warning(f"No SOGI product link found for {model} (Category identified: {'iPhone/iPad' if is_iphone_ipad else 'Other'})")
+                logger.warning(f"No SOGI product link found for {model} (Category: {category_name})")
                 return self._create_empty_result(status="缺貨")
 
             # 4. 進入商品詳情頁
@@ -180,6 +202,19 @@ class SOGIScraper(BaseScraper):
                 return self._create_empty_result()
 
             prod_soup = BeautifulSoup(product_html, 'lxml')
+
+            # Watch 專屬：驗證詳情頁內容是否對應正確的產品
+            # 防止 SOGI 品牌頁 href 指向舊產品頁面（如 Series 11 → Series 10）
+            if is_watch:
+                page_h1 = prod_soup.select_one('h1')
+                page_h1_text = page_h1.get_text(strip=True) if page_h1 else ""
+                if not validate_watch_brand_match(page_h1_text, model):
+                    logger.warning(
+                        f"SOGI Watch: Detail page mismatch! "
+                        f"Expected '{model}', page H1='{page_h1_text}', URL={sogi_product_url}"
+                    )
+                    return self._create_empty_result(status="缺貨")
+                logger.info(f"SOGI Watch: Detail page verified - H1='{page_h1_text}'")
 
             # 顏色資訊
             colors = []
@@ -193,54 +228,58 @@ class SOGIScraper(BaseScraper):
             if not colors:
                 colors = ["標準色"]
 
-            # 4. 提取價格（針對特定容量）
-            capacity_std = convert_capacity_format(capacity, "SOGI").upper()
+            # 4. 提取價格（依產品類別分別處理）
             price_links = prod_soup.select('a[href*="/prices/"]')
-
             final_price = 0
             final_url = sogi_product_url
             found_capacity = False
 
-            logger.debug(f"SOGI: Searching {len(price_links)} price links for capacity '{capacity_std}'")
+            if is_iphone:
+                # iPhone：用儲存容量（256GB）匹配 /prices/ 連結
+                capacity_std = convert_capacity_format(capacity, "SOGI").upper()
+                logger.debug(f"SOGI iPhone: Searching {len(price_links)} price links for '{capacity_std}'")
+                final_price, final_url, found_capacity = self._match_price_by_capacity(
+                    price_links, capacity_std, sogi_product_url
+                )
 
-            for link in price_links:
-                link_text = link.get_text(strip=True).upper()
-                href = link.get('href', '')
-                href_upper = href.upper()
+            elif is_ipad:
+                # iPad：用儲存容量（256GB）匹配 /prices/ 連結
+                # 螢幕尺寸已在品牌頁匹配時處理（或 SOGI 單一頁面涵蓋所有尺寸）
+                capacity_std = convert_capacity_format(capacity, "SOGI").upper()
+                logger.debug(f"SOGI iPad: Searching {len(price_links)} price links for '{capacity_std}'")
+                final_price, final_url, found_capacity = self._match_price_by_capacity(
+                    price_links, capacity_std, sogi_product_url
+                )
 
-                logger.debug(f"SOGI: Checking price link - text='{link_text}', href='{href}'")
-
-                # AirPods 容量為空字串時，直接用第一個 /prices/ 連結
-                if not capacity_std:
+            elif is_airpods:
+                # AirPods：容量為空字串，直接取第一個 /prices/ 連結
+                capacity_std = convert_capacity_format(capacity, "SOGI").upper()
+                if not capacity_std and price_links:
+                    link = price_links[0]
+                    href = link.get('href', '')
                     found_capacity = True
                     final_url = self.base_url + href if not href.startswith('http') else href
-                    logger.info(f"SOGI: AirPods variant - using first price link: {href}")
-                else:
-                    # 主要：用 validate_capacity_match 做彈性文字比對
-                    text_match = validate_capacity_match(link_text, capacity_std)
-                    # 備用：檢查 href URL slug 中的容量
-                    href_match = capacity_std in href_upper
+                    logger.info(f"SOGI AirPods: Using first price link: {href}")
+                    final_price = self._extract_price_from_link(link)
+                elif capacity_std:
+                    # 有容量的 AirPods（如未來新款）
+                    final_price, final_url, found_capacity = self._match_price_by_capacity(
+                        price_links, capacity_std, sogi_product_url
+                    )
 
-                    if not (text_match or href_match):
-                        continue
+            elif is_watch:
+                # Watch：用尺寸（46MM）匹配 /prices/ 連結
+                capacity_std = capacity.upper()  # "46mm" → "46MM"
+                logger.debug(f"SOGI Watch: Searching {len(price_links)} price links for size '{capacity_std}'")
+                final_price, final_url, found_capacity = self._match_price_by_capacity(
+                    price_links, capacity_std, sogi_product_url
+                )
 
-                    found_capacity = True
-                    final_url = self.base_url + href if not href.startswith('http') else href
-                    match_method = "text" if text_match else "href"
-                    logger.info(f"SOGI: Capacity '{capacity_std}' matched via {match_method} - href='{href}'")
-
-                # 提取價格
-                price_elem = link.select_one('.text-primary')
-                raw_price = price_elem.get_text(strip=True) if price_elem else link_text
-
-                clean_price_str = re.sub(r'[^\d]', '', raw_price)
-                if clean_price_str:
-                    possible_prices = [int(p) for p in re.findall(r'\d+', clean_price_str)]
-                    valid_prices = [p for p in possible_prices if p > 1000]
-                    if valid_prices:
-                        final_price = max(valid_prices)
-
-                break
+            else:
+                capacity_std = convert_capacity_format(capacity, "SOGI").upper()
+                final_price, final_url, found_capacity = self._match_price_by_capacity(
+                    price_links, capacity_std, sogi_product_url
+                )
 
             if not found_capacity:
                 all_links_info = [(l.get_text(strip=True), l.get('href', '')) for l in price_links]
@@ -285,6 +324,49 @@ class SOGIScraper(BaseScraper):
         except Exception as e:
             logger.error(f"Error scraping SOGI: {e}")
             return self._create_empty_result()
+
+    def _extract_price_from_link(self, link) -> int:
+        """Extract price from a single price link element."""
+        price_elem = link.select_one('.text-primary')
+        raw_price = price_elem.get_text(strip=True) if price_elem else link.get_text(strip=True)
+        clean_price_str = re.sub(r'[^\d]', '', raw_price)
+        if clean_price_str:
+            possible_prices = [int(p) for p in re.findall(r'\d+', clean_price_str)]
+            valid_prices = [p for p in possible_prices if p > 1000]
+            if valid_prices:
+                return max(valid_prices)
+        return 0
+
+    def _match_price_by_capacity(self, price_links, capacity_std: str, default_url: str):
+        """
+        Match a capacity/size string against /prices/ links and extract price.
+
+        Returns:
+            Tuple of (price, url, found)
+        """
+        for link in price_links:
+            link_text = link.get_text(strip=True).upper()
+            href = link.get('href', '')
+            href_upper = href.upper()
+
+            logger.debug(f"SOGI: Checking price link - text='{link_text}', href='{href}'")
+
+            # 彈性文字比對
+            text_match = validate_capacity_match(link_text, capacity_std)
+            # 備用：檢查 href URL slug
+            href_match = capacity_std in href_upper
+
+            if not (text_match or href_match):
+                continue
+
+            final_url = self.base_url + href if not href.startswith('http') else href
+            match_method = "text" if text_match else "href"
+            logger.info(f"SOGI: Capacity '{capacity_std}' matched via {match_method} - href='{href}'")
+
+            price = self._extract_price_from_link(link)
+            return price, final_url, True
+
+        return 0, default_url, False
 
     def _create_empty_result(self, status="缺貨") -> Dict:
         return {
